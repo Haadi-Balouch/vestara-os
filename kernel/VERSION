@@ -1,0 +1,10 @@
+# Pinned kernel source for VESTARA. Read by kernel/scripts/fetch-source.sh.
+# Filled in from the build VM ("linux source versions available" in the
+# vm-bootstrap.sh summary). Hashes are the SHA-256 values from the .dsc.
+DEBIAN_SOURCE_PACKAGE=linux
+DEBIAN_SOURCE_VERSION=PENDING
+UPSTREAM_VERSION=PENDING
+LOCALVERSION=-vestara
+DSC_SHA256=PENDING
+ORIG_TARBALL_SHA256=PENDING
+DEBIAN_TARBALL_SHA256=PENDING

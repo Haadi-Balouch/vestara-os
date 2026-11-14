@@ -1,0 +1,20 @@
+VESTARA OS licensing
+====================
+
+This repository contains work under two licences. Every source file
+carries an SPDX-License-Identifier line that says which one applies.
+
+  * Kernel patches and kernel configuration (kernel/):
+      GPL-2.0-only, the licence of the Linux kernel.
+      Full text: LICENSES/GPL-2.0-only.txt
+
+  * Everything else (Python code, live-build configuration, scripts,
+    documentation):
+      GPL-3.0-or-later.
+      Full text: LICENSES/GPL-3.0-or-later.txt
+
+Third-party software that is installed into the ISO from the Debian
+archive keeps its own licence. The licences of the packages in a built ISO
+are listed in /usr/share/doc/*/copyright inside the image.
+
+Copyright (C) 2026 Abdul Haadi

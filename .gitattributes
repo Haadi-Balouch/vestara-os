@@ -1,0 +1,21 @@
+# Everything that ends up in the build VM must keep LF line endings.
+# A shell script with CRLF fails on Linux with "bad interpreter: /bin/bash^M".
+* text=auto eol=lf
+
+# Windows-only helper scripts may use CRLF.
+*.ps1 text eol=crlf
+*.bat text eol=crlf
+*.cmd text eol=crlf
+
+# Binary formats: never touch.
+*.png  binary
+*.jpg  binary
+*.pdf  binary
+*.docx binary
+*.iso  binary
+*.img  binary
+*.deb  binary
+*.gz   binary
+*.xz   binary
+*.zst  binary
+*.sqlite binary
