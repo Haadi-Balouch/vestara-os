@@ -24,33 +24,45 @@ sudo -v
     || die "expected Debian 13 (trixie), found: ${PRETTY_NAME:-unknown}"
 [[ $(dpkg --print-architecture) == amd64 ]] || die "expected an amd64 system"
 
-# ---- Source repositories (needed for 'apt-get source linux') ----------------
-log "Checking deb-src entries"
-if grep -rqsE '^[[:space:]]*(deb-src[[:space:]]|Types:.*deb-src)' \
-        /etc/apt/sources.list /etc/apt/sources.list.d/; then
-    echo "deb-src already enabled"
-else
-    signed_by=""
-    for k in /usr/share/keyrings/debian-archive-keyring.pgp \
-             /usr/share/keyrings/debian-archive-keyring.gpg; do
-        if [[ -f $k ]]; then signed_by="Signed-By: $k"; break; fi
-    done
-    sudo tee /etc/apt/sources.list.d/vestara-deb-src.sources >/dev/null <<EOF
-# Added by VESTARA tools/vm-bootstrap.sh: source packages for the kernel build.
-Types: deb-src
+# ---- APT repositories (binary + source, needed if mirror was skipped) -------
+log "Configuring Debian 13 (trixie) binary and source repositories"
+if grep -qsE '^[[:space:]]*deb[[:space:]]+cdrom:' /etc/apt/sources.list 2>/dev/null; then
+    sudo sed -i -E 's/^([[:space:]]*deb[[:space:]]+cdrom:)/# \1/' /etc/apt/sources.list
+    echo "commented out cdrom: entry in /etc/apt/sources.list"
+fi
+
+signed_by=""
+for k in /usr/share/keyrings/debian-archive-keyring.pgp \
+         /usr/share/keyrings/debian-archive-keyring.gpg; do
+    if [[ -f $k ]]; then signed_by="Signed-By: $k"; break; fi
+done
+
+has_bin=0
+if grep -rqsE '^[[:space:]]*(deb[[:space:]]+https?://|Types:.*\bdeb\b)' \
+        /etc/apt/sources.list /etc/apt/sources.list.d/ 2>/dev/null; then
+    has_bin=1
+fi
+
+types_line="Types: deb-src"
+if ((has_bin == 0)); then
+    types_line="Types: deb deb-src"
+fi
+
+sudo tee /etc/apt/sources.list.d/vestara-deb-src.sources >/dev/null <<EOF
+# Managed by VESTARA tools/vm-bootstrap.sh: Debian 13 (trixie) archive + sources.
+${types_line}
 URIs: http://deb.debian.org/debian
 Suites: trixie trixie-updates
 Components: main
 ${signed_by}
 
-Types: deb-src
+${types_line}
 URIs: http://security.debian.org/debian-security
 Suites: trixie-security
 Components: main
 ${signed_by}
 EOF
-    echo "added /etc/apt/sources.list.d/vestara-deb-src.sources"
-fi
+echo "configured /etc/apt/sources.list.d/vestara-deb-src.sources (${types_line})"
 
 # ---- System update ------------------------------------------------------------
 log "Updating the system"
