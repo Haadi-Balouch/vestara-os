@@ -20,19 +20,19 @@ EXTRACT_DIR="${SRC_ROOT}/linux-${UPSTREAM_VERSION}"
 
 mkdir -p "${DL_DIR}"
 
+DSC_FILE="${DL_DIR}/linux_${DEBIAN_SOURCE_VERSION}.dsc"
+ORIG_FILE="${DL_DIR}/linux_${UPSTREAM_VERSION}.orig.tar.xz"
+DEBIAN_FILE="${DL_DIR}/linux_${DEBIAN_SOURCE_VERSION}.debian.tar.xz"
+
 echo "==> Fetching ${DEBIAN_SOURCE_PACKAGE}=${DEBIAN_SOURCE_VERSION} into ${DL_DIR}"
 (
     cd "${DL_DIR}"
-    if [[ ! -f "linux_${DEBIAN_SOURCE_VERSION}.dsc" ]]; then
+    if [[ ! -f "${DSC_FILE}" || ! -f "${ORIG_FILE}" || ! -f "${DEBIAN_FILE}" ]]; then
         apt-get source --download-only "${DEBIAN_SOURCE_PACKAGE}=${DEBIAN_SOURCE_VERSION}"
     else
         echo "    Source archives already downloaded."
     fi
 )
-
-DSC_FILE="${DL_DIR}/linux_${DEBIAN_SOURCE_VERSION}.dsc"
-ORIG_FILE="${DL_DIR}/linux_${UPSTREAM_VERSION}.orig.tar.xz"
-DEBIAN_FILE="${DL_DIR}/linux_${DEBIAN_SOURCE_VERSION}.debian.tar.xz"
 
 for f in "${DSC_FILE}" "${ORIG_FILE}" "${DEBIAN_FILE}"; do
     if [[ ! -f "${f}" ]]; then
