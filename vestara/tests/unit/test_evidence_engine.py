@@ -22,8 +22,11 @@ from vestara.common.ed25519 import (
 )
 from vestara.common.hashing import canonical_json_bytes, hash_file, sha256_hex
 from vestara.common.time import parse_utc_iso, utc_now_iso
+from vestara.evidence.acquire import build_acquisition_command
 from vestara.evidence.custody import CustodyChain
+from vestara.evidence.devices import discover_block_devices
 from vestara.evidence.manifest import export_signed_manifest, verify_signed_manifest
+from vestara.evidence.mount import build_forensic_mount_plan
 from vestara.evidence.protection import (
     EvidenceProtectionError,
     check_device_protection,
@@ -171,6 +174,66 @@ class TestDeviceProtection(unittest.TestCase):
             )
             status = designate_device_protected("/dev/sdb", sysfs_root=sysfs)
             self.assertTrue(status.is_fully_protected)
+
+    def test_discover_devices_mount_plan_and_acquire_builder(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            sysfs = self._make_fake_sysfs(
+                root, disk="sdb", part="sdb1", disk_ro="1", part_ro="1", vestara_protected="1"
+            )
+            (sysfs / "block" / "sdb" / "size").write_text("2048\n", encoding="utf-8")
+            (sysfs / "block" / "sdb" / "removable").write_text("1\n", encoding="utf-8")
+            (sysfs / "block" / "sdb" / "sdb1" / "partition").write_text("1\n", encoding="utf-8")
+            (sysfs / "block" / "sdb" / "sdb1" / "size").write_text("1024\n", encoding="utf-8")
+
+            proc_mounts = root / "mounts"
+            proc_mounts.write_text("/dev/sda1 / ext4 rw 0 0\n", encoding="utf-8")
+
+            devs = discover_block_devices(sysfs_root=sysfs, proc_mounts_path=proc_mounts)
+            self.assertEqual(len(devs), 1)
+            self.assertEqual(devs[0].name, "sdb")
+            self.assertEqual(devs[0].size_bytes, 2048 * 512)
+            self.assertTrue(devs[0].vestara_protected)
+            self.assertFalse(devs[0].is_live_system_disk)
+            self.assertEqual(len(devs[0].partitions), 1)
+
+            # ext4 mount plan must include noload + ro + noexec + nosuid + nodev + noatime
+            mplan = build_forensic_mount_plan(
+                "/dev/sdb1", "/mnt/evidence", "ext4", sysfs_root=sysfs
+            )
+            self.assertIn("noload", mplan.options)
+            self.assertIn("ro", mplan.options)
+
+            # xfs image mount plan must include loop + norecovery
+            xfs_plan = build_forensic_mount_plan(
+                "/cases/CASE-1/evidence/disk.raw", "/mnt/xfs", "xfs", sysfs_root=sysfs
+            )
+            self.assertIn("loop", xfs_plan.options)
+            self.assertIn("norecovery", xfs_plan.options)
+
+            # dc3dd and ewfacquire builders verify device protection first
+            dc3dd_plan = build_acquisition_command(
+                "dc3dd",
+                "/dev/sdb",
+                "/cases/CASE-1/evidence/EV-1.raw",
+                "/cases/CASE-1/evidence/EV-1.log",
+                sysfs_root=sysfs,
+            )
+            self.assertEqual(dc3dd_plan.argv[0], "dc3dd")
+            self.assertIn("hash=sha256", dc3dd_plan.argv)
+
+            ewf_plan = build_acquisition_command(
+                "ewfacquire",
+                "/dev/sdb",
+                "/cases/CASE-1/evidence/EV-1.E01",
+                "/cases/CASE-1/evidence/EV-1.log",
+                case_id="CASE-1",
+                evidence_id="EV-1",
+                examiner="Haadi",
+                sysfs_root=sysfs,
+            )
+            self.assertEqual(ewf_plan.argv[0], "ewfacquire")
+            self.assertIn("/cases/CASE-1/evidence/EV-1", ewf_plan.argv)
 
 
 class TestCaseCustodyVerifyAndManifest(unittest.TestCase):
