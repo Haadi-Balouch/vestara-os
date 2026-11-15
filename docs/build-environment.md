@@ -151,13 +151,13 @@ If a build ever leaves the VM in a bad state, restore `clean-base`.
 
 ## Recorded versions
 
-Filled in from the bootstrap summary once the VM exists.
+Verified from `tools/vm-bootstrap.sh` inside `vestara-build` on 2026-11-15:
 
 | Item | Version |
 |---|---|
-| Debian | _pending_ |
-| Running kernel (build VM) | _pending_ |
-| live-build | _pending_ |
-| gcc | _pending_ |
-| Python | _pending_ |
-| Debian `linux` source pinned for VESTARA | _pending_ (recorded in `kernel/VERSION`) |
+| Debian | `13.7` (trixie, amd64) |
+| Running kernel (build VM) | `6.12.117+deb13-amd64` (`6.12.117-1`) |
+| live-build | `1:20250505+deb13u1` |
+| gcc | `14.2.0` |
+| Python | `3.13.5` |
+| Debian `linux` source pinned for VESTARA | `6.12.117-1` (recorded in [`kernel/VERSION`](../kernel/VERSION)) |

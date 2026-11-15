@@ -1,0 +1,26 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Core live-system and investigator shell packages
+live-boot
+live-config
+live-config-systemd
+systemd-sysv
+sudo
+openssh-client
+openssh-server
+iproute2
+iputils-ping
+net-tools
+curl
+ca-certificates
+less
+vim-tiny
+tmux
+bash-completion
+procps
+psmisc
+pciutils
+usbutils
+kmod
+udev
+locales
+tzdata

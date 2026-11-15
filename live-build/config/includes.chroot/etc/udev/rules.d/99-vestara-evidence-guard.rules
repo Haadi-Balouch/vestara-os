@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# VESTARA OS forensic block-device guard rules.
+# Prevent desktop/udisks2/systemd automounters from ever auto-mounting or
+# probing attached block devices read-write.
+#
+# Note: This is a userspace udev policy layered on top of the VESTARA kernel
+# Evidence Device Protection patch. Neither is equivalent to a validated
+# hardware write blocker (see /usr/share/doc/vestara/limitations.md).
+
+SUBSYSTEM=="block", ENV{UDISKS_AUTO}="0", ENV{UDISKS_IGNORE}="1"

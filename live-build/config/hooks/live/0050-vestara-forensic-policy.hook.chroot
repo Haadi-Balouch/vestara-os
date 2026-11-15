@@ -1,0 +1,13 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# Chroot hook executed inside the live image during `lb build`:
+# 1. Mask swap.target so systemd never activates a swap partition found on an
+#    attached evidence disk.
+# 2. Create /cases with mode 0755 for investigation workspaces.
+
+set -e
+
+systemctl mask swap.target || true
+mkdir -p /cases
+chmod 0755 /cases

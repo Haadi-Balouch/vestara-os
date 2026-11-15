@@ -1,0 +1,332 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Unit tests for the VESTARA Evidence Engine, Case DB, Custody Chain, and Manifests."""
+
+from __future__ import annotations
+
+from contextlib import redirect_stderr, redirect_stdout
+import io
+import json
+from pathlib import Path
+import tempfile
+import unittest
+
+from vestara.case.db import CaseWorkspace
+from vestara.cli.main import main
+from vestara.common.ed25519 import (
+    SigningKeyPair,
+    _pure_public_key_from_seed,
+    _pure_sign,
+    _pure_verify,
+    sign_bytes,
+    verify_signature,
+)
+from vestara.common.hashing import canonical_json_bytes, hash_file, sha256_hex
+from vestara.common.time import parse_utc_iso, utc_now_iso
+from vestara.evidence.custody import CustodyChain
+from vestara.evidence.manifest import export_signed_manifest, verify_signed_manifest
+from vestara.evidence.protection import (
+    EvidenceProtectionError,
+    check_device_protection,
+    designate_device_protected,
+    infer_parent_disk_name,
+    require_device_protected,
+)
+from vestara.evidence.verify import acquire_into_case, verify_evidence_image
+
+
+class TestEd25519Rfc8032(unittest.TestCase):
+    def test_rfc8032_test_vector_1_empty_message(self) -> None:
+        seed = bytes.fromhex(
+            "9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60"
+        )
+        expected_pub = (
+            "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a"
+        )
+        expected_sig = (
+            "e5564300c360ac729086e2cc806e828a84877f1eb8e5d974d873e06522490155"
+            "5fb8821590a33bacc61e39701cf9b46bd25bf5f0595bbe24655141438e7a100b"
+        )
+        kp = SigningKeyPair.from_seed(seed)
+        self.assertEqual(kp.public_key_hex, expected_pub)
+        self.assertEqual(_pure_public_key_from_seed(seed).hex(), expected_pub)
+
+        sig = sign_bytes(kp.private_seed_hex, b"")
+        self.assertEqual(sig, expected_sig)
+        self.assertEqual(_pure_sign(seed, b"").hex(), expected_sig)
+        self.assertTrue(verify_signature(kp.public_key_hex, b"", sig))
+        self.assertTrue(_pure_verify(bytes.fromhex(expected_pub), b"", bytes.fromhex(sig)))
+        self.assertFalse(verify_signature(kp.public_key_hex, b"tampered", sig))
+
+    def test_rfc8032_test_vector_2_one_byte(self) -> None:
+        seed = bytes.fromhex(
+            "4ccd089b28ff96da9db6c346ec114e0f5b8a319f35aba624da8cf6ed4fb8a6fb"
+        )
+        expected_pub = (
+            "3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c"
+        )
+        expected_sig = (
+            "92a009a9f0d4cab8720e820b5f642540a2b27b5416503f8fb3762223ebdb69da"
+            "085ac1e43e15996e458f3613d0f11d8c387b2eaeb4302aeeb00d291612bb0c00"
+        )
+        kp = SigningKeyPair.from_seed(seed)
+        self.assertEqual(kp.public_key_hex, expected_pub)
+        sig = sign_bytes(kp.private_seed_hex, b"\x72")
+        self.assertEqual(sig, expected_sig)
+        self.assertTrue(verify_signature(kp.public_key_hex, b"\x72", sig))
+
+
+class TestCommonHelpers(unittest.TestCase):
+    def test_time_roundtrip(self) -> None:
+        iso = utc_now_iso()
+        self.assertTrue(iso.endswith("Z"))
+        dt = parse_utc_iso(iso)
+        self.assertIsNotNone(dt.tzinfo)
+
+    def test_canonical_json_key_ordering(self) -> None:
+        a = {"b": 1, "a": {"y": 2, "x": 3}}
+        b = {"a": {"x": 3, "y": 2}, "b": 1}
+        self.assertEqual(canonical_json_bytes(a), canonical_json_bytes(b))
+
+    def test_hash_file_streaming(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp) / "sample.bin"
+            payload = b"vestara-forensic-evidence-" * 5000
+            p.write_bytes(payload)
+            seen_bytes: list[int] = []
+            res = hash_file(p, chunk_size=4096, progress_cb=seen_bytes.append)
+            self.assertEqual(res.size_bytes, len(payload))
+            self.assertEqual(res.sha256, sha256_hex(payload))
+            self.assertEqual(seen_bytes[-1], len(payload))
+
+
+class TestDeviceProtection(unittest.TestCase):
+    def _make_fake_sysfs(
+        self,
+        root: Path,
+        disk: str = "sdb",
+        part: str | None = "sdb1",
+        disk_ro: str = "0",
+        part_ro: str = "0",
+        vestara_protected: str | None = "0",
+    ) -> Path:
+        sysfs = root / "sys"
+        disk_dir = sysfs / "block" / disk
+        disk_dir.mkdir(parents=True, exist_ok=True)
+        (disk_dir / "ro").write_text(f"{disk_ro}\n", encoding="utf-8")
+        if vestara_protected is not None:
+            (disk_dir / "vestara_protected").write_text(
+                f"{vestara_protected}\n", encoding="utf-8"
+            )
+        if part:
+            part_dir = disk_dir / part
+            part_dir.mkdir(parents=True, exist_ok=True)
+            (part_dir / "ro").write_text(f"{part_ro}\n", encoding="utf-8")
+        return sysfs
+
+    def test_infer_parent_disk_name_heuristics(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            empty_sys = Path(tmp) / "sys"
+            self.assertEqual(infer_parent_disk_name("sdb1", empty_sys), "sdb")
+            self.assertEqual(infer_parent_disk_name("nvme0n1p2", empty_sys), "nvme0n1")
+            self.assertEqual(infer_parent_disk_name("loop0p1", empty_sys), "loop0")
+
+    def test_unprotected_device_aborts_acquisition(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            sysfs = self._make_fake_sysfs(
+                Path(tmp), disk="sdb", part="sdb1", disk_ro="0", part_ro="0", vestara_protected="0"
+            )
+            status = check_device_protection("/dev/sdb1", sysfs_root=sysfs)
+            self.assertFalse(status.is_fully_protected)
+            self.assertEqual(status.protection_state_label, "UNPROTECTED_READ_WRITE")
+            with self.assertRaises(EvidenceProtectionError):
+                require_device_protected("/dev/sdb1", sysfs_root=sysfs)
+
+    def test_standard_ro_without_kernel_lock_aborts_by_default(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            sysfs = self._make_fake_sysfs(
+                Path(tmp), disk="sdb", part="sdb1", disk_ro="1", part_ro="1", vestara_protected="0"
+            )
+            with self.assertRaises(EvidenceProtectionError):
+                require_device_protected("/dev/sdb1", sysfs_root=sysfs)
+            # Fallback mode succeeds when explicitly enabled for baseline stock kernel
+            status = require_device_protected(
+                "/dev/sdb1", sysfs_root=sysfs, allow_standard_ro_fallback=True
+            )
+            self.assertEqual(status.protection_state_label, "STANDARD_BLOCK_RO_ONLY")
+
+    def test_kernel_evidence_locked_succeeds(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            sysfs = self._make_fake_sysfs(
+                Path(tmp), disk="sdb", part="sdb1", disk_ro="1", part_ro="1", vestara_protected="1"
+            )
+            status = require_device_protected("/dev/sdb1", sysfs_root=sysfs)
+            self.assertTrue(status.is_fully_protected)
+            self.assertEqual(status.protection_state_label, "KERNEL_EVIDENCE_LOCKED_RO")
+
+    def test_designate_device_protected_writes_sysfs_and_verifies(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            # Simulate a disk where ro=1 and vestara_protected starts at 0
+            sysfs = self._make_fake_sysfs(
+                Path(tmp), disk="sdb", part=None, disk_ro="1", vestara_protected="0"
+            )
+            status = designate_device_protected("/dev/sdb", sysfs_root=sysfs)
+            self.assertTrue(status.is_fully_protected)
+
+
+class TestCaseCustodyVerifyAndManifest(unittest.TestCase):
+    def test_end_to_end_acquisition_tamper_detection_and_manifest(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            case_dir = root / "CASE-2026-001"
+            src_disk = root / "suspect-usb.img"
+            src_disk.write_bytes(b"EXT4_SUPERBLOCK_AND_EVIDENCE_DATA\n" * 256)
+
+            ws, _ = CaseWorkspace.initialize(
+                root_dir=case_dir,
+                case_id="CASE-2026-001",
+                examiner="Abdul Haadi",
+                title="USB Evidence Acquisition Test",
+            )
+
+            # Acquire image into case
+            rec = acquire_into_case(
+                workspace=ws,
+                source_path=src_disk,
+                evidence_id="EV-USB-01",
+                label="Suspect 16GB USB Stick",
+                actor="Abdul Haadi",
+            )
+            self.assertEqual(rec.verification_status, "VERIFIED_AT_ACQUISITION")
+
+            # Verify intact image passes
+            ok_report = verify_evidence_image(ws, "EV-USB-01", actor="Abdul Haadi")
+            self.assertTrue(ok_report.passed)
+            self.assertEqual(ok_report.mismatches, [])
+
+            # Create a modified copy (1 byte flipped) and verify VESTARA detects tampering
+            tampered_copy = root / "suspect-usb-tampered.img"
+            raw = bytearray(Path(rec.image_path).read_bytes())
+            raw[42] ^= 0xFF
+            tampered_copy.write_bytes(bytes(raw))
+
+            bad_report = verify_evidence_image(
+                ws,
+                "EV-USB-01",
+                actor="Abdul Haadi",
+                image_path_override=tampered_copy,
+            )
+            self.assertFalse(bad_report.passed)
+            self.assertEqual(len(bad_report.mismatches), 2)  # sha256 + blake2b
+
+            # Verify custody journal hash links and Ed25519 checkpoints
+            with ws.connect() as conn:
+                chain = CustodyChain(conn)
+                c_res = chain.verify_chain()
+                self.assertTrue(c_res.valid)
+                self.assertEqual(c_res.entries_checked, 4)
+                self.assertEqual(c_res.checkpoints_checked, 4)
+
+            # Export signed manifest and verify offline
+            manifest_path = ws.exports_dir / "manifest.json"
+            export_signed_manifest(ws, manifest_path)
+            m_res = verify_signed_manifest(manifest_path)
+            self.assertTrue(m_res.valid)
+            self.assertEqual(m_res.case_id, "CASE-2026-001")
+            self.assertEqual(m_res.evidence_count, 1)
+
+            # Tamper with the exported manifest JSON and confirm offline verifier rejects it
+            data = json.loads(manifest_path.read_text(encoding="utf-8"))
+            data["manifest"]["case"]["examiner"] = "Attacker"
+            tampered_manifest = ws.exports_dir / "manifest-tampered.json"
+            tampered_manifest.write_text(json.dumps(data), encoding="utf-8")
+            m_bad = verify_signed_manifest(tampered_manifest)
+            self.assertFalse(m_bad.valid)
+            self.assertGreaterEqual(len(m_bad.errors), 1)
+
+    def test_custody_chain_detects_sqlite_tampering(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            case_dir = Path(tmp) / "CASE-TAMPER"
+            ws, _ = CaseWorkspace.initialize(
+                root_dir=case_dir,
+                case_id="CASE-TAMPER",
+                examiner="Abdul Haadi",
+            )
+            with ws.connect() as conn:
+                conn.execute(
+                    "UPDATE custody_journal SET actor = 'Mallory' WHERE seq = 1"
+                )
+            with ws.connect() as conn:
+                res = CustodyChain(conn).verify_chain()
+                self.assertFalse(res.valid)
+                self.assertTrue(
+                    any("Tampered entry at seq 1" in err for err in res.errors)
+                )
+
+    def test_cli_workflow_and_exit_codes(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            case_dir = root / "case-cli"
+            img = root / "disk.img"
+            img.write_bytes(b"CLI_EVIDENCE_BYTES" * 100)
+
+            out = io.StringIO()
+            with redirect_stdout(out):
+                self.assertEqual(
+                    main(
+                        [
+                            "case",
+                            "init",
+                            str(case_dir),
+                            "--case-id",
+                            "CASE-CLI-1",
+                            "--examiner",
+                            "Haadi",
+                        ]
+                    ),
+                    0,
+                )
+                self.assertEqual(
+                    main(
+                        [
+                            "evidence",
+                            "acquire",
+                            str(case_dir),
+                            str(img),
+                            "--evidence-id",
+                            "EV-1",
+                            "--label",
+                            "Test Disk",
+                        ]
+                    ),
+                    0,
+                )
+                self.assertEqual(
+                    main(["evidence", "verify", str(case_dir), "EV-1"]),
+                    0,
+                )
+                self.assertEqual(
+                    main(["custody", "verify", str(case_dir)]),
+                    0,
+                )
+
+            # Modify a copy and verify CLI returns exit code 3 (tamper detected)
+            bad_img = root / "disk-bad.img"
+            bad_img.write_bytes(b"TAMPERED_BYTES" * 100)
+            with redirect_stdout(out), redirect_stderr(io.StringIO()):
+                self.assertEqual(
+                    main(
+                        [
+                            "evidence",
+                            "verify",
+                            str(case_dir),
+                            "EV-1",
+                            "--image",
+                            str(bad_img),
+                        ]
+                    ),
+                    3,
+                )
+
+
+if __name__ == "__main__":
+    unittest.main()

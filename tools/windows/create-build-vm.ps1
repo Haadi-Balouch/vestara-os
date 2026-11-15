@@ -68,7 +68,7 @@ Invoke-VBox modifyvm $Name --nic1 nat --natpf1 "ssh,tcp,127.0.0.1,$SshPort,,22"
 
 # ---- Storage ---------------------------------------------------------------
 Invoke-VBox createmedium disk --filename $vdi --size ($DiskGB * 1024) --format VDI --variant Standard
-Invoke-VBox storagectl $Name --name SATA --add sata --controller IntelAhci --portcount 2
+Invoke-VBox storagectl $Name --name SATA --add sata --controller IntelAhci --portcount 2 --hostiocache on
 Invoke-VBox storageattach $Name --storagectl SATA --port 0 --device 0 --type hdd --medium $vdi --nonrotational on --discard on
 Invoke-VBox storageattach $Name --storagectl SATA --port 1 --device 0 --type dvddrive --medium $IsoPath
 

@@ -1,12 +1,23 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Command-line entry point. Subcommands are added with each component."""
+"""Command-line entry point for the VESTARA OS DFIR toolkit."""
 
 from __future__ import annotations
 
 import argparse
+import json
+from pathlib import Path
 import sys
 
 from vestara import __version__
+from vestara.case.db import CaseWorkspace
+from vestara.evidence.custody import CustodyChain
+from vestara.evidence.manifest import export_signed_manifest, verify_signed_manifest
+from vestara.evidence.protection import (
+    EvidenceProtectionError,
+    check_device_protection,
+    designate_device_protected,
+)
+from vestara.evidence.verify import acquire_into_case, verify_evidence_image
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -14,14 +25,227 @@ def build_parser() -> argparse.ArgumentParser:
         prog="vestara",
         description="VESTARA OS DFIR toolkit",
     )
-    parser.add_argument("--version", action="version", version=f"vestara {__version__}")
+    parser.add_argument(
+        "--version", action="version", version=f"vestara {__version__}"
+    )
+
+    sub = parser.add_subparsers(dest="command")
+
+    # ---- vestara case -------------------------------------------------------
+    case_p = sub.add_parser("case", help="Case workspace management")
+    case_sub = case_p.add_subparsers(dest="case_cmd", required=True)
+
+    c_init = case_sub.add_parser("init", help="Initialise a new case workspace")
+    c_init.add_argument("case_dir", help="Path to the new case directory")
+    c_init.add_argument("--case-id", required=True, help="Unique case identifier")
+    c_init.add_argument("--examiner", required=True, help="Examiner name or handle")
+    c_init.add_argument("--title", default="", help="Human-readable case title")
+    c_init.add_argument("--description", default="", help="Optional case description")
+
+    c_info = case_sub.add_parser("info", help="Print case metadata and evidence summary")
+    c_info.add_argument("case_dir", help="Path to the case directory")
+
+    # ---- vestara evidence ---------------------------------------------------
+    ev_p = sub.add_parser("evidence", help="Evidence protection, acquisition and verification")
+    ev_sub = ev_p.add_subparsers(dest="ev_cmd", required=True)
+
+    ev_chk = ev_sub.add_parser(
+        "check-protection",
+        help="Check kernel read-only and VESTARA evidence protection status of a block device",
+    )
+    ev_chk.add_argument("device", help="Block device path or name (e.g. /dev/sdb)")
+    ev_chk.add_argument(
+        "--sysfs-root",
+        default="/sys",
+        help="Sysfs mount point (default: /sys)",
+    )
+
+    ev_prot = ev_sub.add_parser(
+        "protect",
+        help="Designate a block device as irreversible read-only evidence in the VESTARA kernel",
+    )
+    ev_prot.add_argument("device", help="Block device path or name (e.g. /dev/sdb)")
+    ev_prot.add_argument(
+        "--sysfs-root",
+        default="/sys",
+        help="Sysfs mount point (default: /sys)",
+    )
+
+    ev_acq = ev_sub.add_parser(
+        "acquire",
+        help="Acquire a protected device or test image into a case workspace",
+    )
+    ev_acq.add_argument("case_dir", help="Path to the case directory")
+    ev_acq.add_argument("source", help="Source device or image file path")
+    ev_acq.add_argument("--evidence-id", required=True, help="Evidence identifier (e.g. EV-001)")
+    ev_acq.add_argument("--label", required=True, help="Short description of the evidence")
+    ev_acq.add_argument("--actor", default="", help="Actor name (defaults to case examiner)")
+    ev_acq.add_argument(
+        "--require-block-protection",
+        action="store_true",
+        help="Require sysfs block-device protection even for non-/dev/ paths",
+    )
+    ev_acq.add_argument(
+        "--sysfs-root",
+        default="/sys",
+        help="Sysfs mount point (default: /sys)",
+    )
+
+    ev_ver = ev_sub.add_parser(
+        "verify",
+        help="Re-hash an evidence image, detect tampering, and record in custody journal",
+    )
+    ev_ver.add_argument("case_dir", help="Path to the case directory")
+    ev_ver.add_argument("evidence_id", help="Evidence identifier (e.g. EV-001)")
+    ev_ver.add_argument(
+        "--image",
+        default=None,
+        help="Optional override path to verify a copy against the recorded hash",
+    )
+    ev_ver.add_argument("--actor", default="", help="Actor name (defaults to case examiner)")
+
+    # ---- vestara custody ----------------------------------------------------
+    cust_p = sub.add_parser("custody", help="Chain-of-custody journal verification")
+    cust_sub = cust_p.add_subparsers(dest="cust_cmd", required=True)
+
+    cust_ver = cust_sub.add_parser(
+        "verify",
+        help="Verify hash links and Ed25519 checkpoints of a case's custody journal",
+    )
+    cust_ver.add_argument("case_dir", help="Path to the case directory")
+
+    # ---- vestara manifest ---------------------------------------------------
+    man_p = sub.add_parser("manifest", help="Signed case export manifests")
+    man_sub = man_p.add_subparsers(dest="man_cmd", required=True)
+
+    man_exp = man_sub.add_parser(
+        "export",
+        help="Export a signed JSON manifest of the case, evidence and custody chain",
+    )
+    man_exp.add_argument("case_dir", help="Path to the case directory")
+    man_exp.add_argument("output", help="Destination manifest JSON file path")
+
+    man_ver = man_sub.add_parser(
+        "verify",
+        help="Verify a signed JSON manifest offline",
+    )
+    man_ver.add_argument("manifest_path", help="Path to the manifest JSON file")
+
     return parser
+
+
+def _print_json(data: object) -> None:
+    print(json.dumps(data, indent=2, sort_keys=True))
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
-    parser.parse_args(argv)
-    parser.print_help()
+    args = parser.parse_args(argv)
+
+    if args.command is None:
+        parser.print_help()
+        return 0
+
+    try:
+        if args.command == "case":
+            if args.case_cmd == "init":
+                ws, kp = CaseWorkspace.initialize(
+                    root_dir=args.case_dir,
+                    case_id=args.case_id,
+                    examiner=args.examiner,
+                    title=args.title,
+                    description=args.description,
+                )
+                _print_json(
+                    {
+                        "status": "initialised",
+                        "case_dir": str(ws.root_dir),
+                        "case": ws.load_metadata().to_dict(),
+                        "signing_key_id": kp.key_id,
+                    }
+                )
+                return 0
+            if args.case_cmd == "info":
+                ws = CaseWorkspace(args.case_dir)
+                _print_json(
+                    {
+                        "case": ws.load_metadata().to_dict(),
+                        "evidence_items": [e.to_dict() for e in ws.list_evidence()],
+                    }
+                )
+                return 0
+
+        if args.command == "evidence":
+            if args.ev_cmd == "check-protection":
+                status = check_device_protection(
+                    args.device, sysfs_root=Path(args.sysfs_root)
+                )
+                _print_json(status.to_dict())
+                return 0 if status.is_fully_protected else 2
+            if args.ev_cmd == "protect":
+                status = designate_device_protected(
+                    args.device, sysfs_root=Path(args.sysfs_root)
+                )
+                _print_json(status.to_dict())
+                return 0
+            if args.ev_cmd == "acquire":
+                ws = CaseWorkspace(args.case_dir)
+                actor = args.actor or ws.load_metadata().examiner
+                rec = acquire_into_case(
+                    workspace=ws,
+                    source_path=args.source,
+                    evidence_id=args.evidence_id,
+                    label=args.label,
+                    actor=actor,
+                    require_block_protection=args.require_block_protection,
+                    sysfs_root=Path(args.sysfs_root),
+                )
+                _print_json(rec.to_dict())
+                return 0
+            if args.ev_cmd == "verify":
+                ws = CaseWorkspace(args.case_dir)
+                actor = args.actor or ws.load_metadata().examiner
+                report = verify_evidence_image(
+                    workspace=ws,
+                    evidence_id=args.evidence_id,
+                    actor=actor,
+                    image_path_override=args.image,
+                )
+                _print_json(report.to_dict())
+                return 0 if report.passed else 3
+
+        if args.command == "custody":
+            if args.cust_cmd == "verify":
+                ws = CaseWorkspace(args.case_dir)
+                with ws.connect() as conn:
+                    res = CustodyChain(conn).verify_chain()
+                _print_json(res.to_dict())
+                return 0 if res.valid else 4
+
+        if args.command == "manifest":
+            if args.man_cmd == "export":
+                ws = CaseWorkspace(args.case_dir)
+                envelope = export_signed_manifest(ws, args.output)
+                _print_json(
+                    {
+                        "status": "exported",
+                        "output": str(Path(args.output).resolve()),
+                        "manifest_sha256": envelope["integrity"]["manifest_sha256"],
+                    }
+                )
+                return 0
+            if args.man_cmd == "verify":
+                res = verify_signed_manifest(args.manifest_path)
+                _print_json(res.to_dict())
+                return 0 if res.valid else 5
+
+    except EvidenceProtectionError as exc:
+        print(f"PROTECTION ERROR: {exc}", file=sys.stderr)
+        return 2
+    except Exception as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 1
+
     return 0
 
 

@@ -31,24 +31,29 @@ if grep -qsE '^[[:space:]]*deb[[:space:]]+cdrom:' /etc/apt/sources.list 2>/dev/n
     echo "commented out cdrom: entry in /etc/apt/sources.list"
 fi
 
-signed_by=""
-for k in /usr/share/keyrings/debian-archive-keyring.pgp \
-         /usr/share/keyrings/debian-archive-keyring.gpg; do
-    if [[ -f $k ]]; then signed_by="Signed-By: $k"; break; fi
-done
-
 has_bin=0
-if grep -rqsE '^[[:space:]]*(deb[[:space:]]+https?://|Types:.*\bdeb\b)' \
-        /etc/apt/sources.list /etc/apt/sources.list.d/ 2>/dev/null; then
+has_src=0
+if grep -qsE '^[[:space:]]*deb[[:space:]]+https?://' /etc/apt/sources.list 2>/dev/null; then
     has_bin=1
 fi
-
-types_line="Types: deb-src"
-if ((has_bin == 0)); then
-    types_line="Types: deb deb-src"
+if grep -qsE '^[[:space:]]*deb-src[[:space:]]+https?://' /etc/apt/sources.list 2>/dev/null; then
+    has_src=1
 fi
 
-sudo tee /etc/apt/sources.list.d/vestara-deb-src.sources >/dev/null <<EOF
+if ((has_bin == 1 && has_src == 1)); then
+    sudo rm -f /etc/apt/sources.list.d/vestara-deb-src.sources
+    echo "deb and deb-src already present in /etc/apt/sources.list"
+else
+    signed_by=""
+    for k in /usr/share/keyrings/debian-archive-keyring.pgp \
+             /usr/share/keyrings/debian-archive-keyring.gpg; do
+        if [[ -f $k ]]; then signed_by="Signed-By: $k"; break; fi
+    done
+    types_line="Types: deb-src"
+    if ((has_bin == 0)); then
+        types_line="Types: deb deb-src"
+    fi
+    sudo tee /etc/apt/sources.list.d/vestara-deb-src.sources >/dev/null <<EOF
 # Managed by VESTARA tools/vm-bootstrap.sh: Debian 13 (trixie) archive + sources.
 ${types_line}
 URIs: http://deb.debian.org/debian
@@ -62,7 +67,8 @@ Suites: trixie-security
 Components: main
 ${signed_by}
 EOF
-echo "configured /etc/apt/sources.list.d/vestara-deb-src.sources (${types_line})"
+    echo "configured /etc/apt/sources.list.d/vestara-deb-src.sources (${types_line})"
+fi
 
 # ---- System update ------------------------------------------------------------
 log "Updating the system"

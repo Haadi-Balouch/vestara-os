@@ -1,0 +1,12 @@
+
+===============================================================================
+  VESTARA OS -- Digital Forensics & Incident Response Live Environment
+===============================================================================
+  * Automounting and automatic swap activation are DISABLED (`noswap`).
+  * Designate and verify evidence devices before acquisition:
+      vestara evidence protect /dev/<disk>
+      vestara case init --case-id CASE-001 --examiner "<name>" /cases/CASE-001
+  * Notice: VESTARA's Evidence Device Protection is a software control inside
+    the running kernel, NOT a certified hardware write blocker.
+===============================================================================
+

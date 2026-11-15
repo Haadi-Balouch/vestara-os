@@ -1,25 +1,34 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Smoke tests: the package imports and the CLI starts."""
+"""Smoke tests: the package imports and the CLI starts (compatible with unittest and pytest)."""
 
+from contextlib import redirect_stdout
+import io
 import re
-
-import pytest
+import unittest
 
 import vestara
 from vestara.cli.main import main
 
 
-def test_version_is_pep440_like():
-    assert re.fullmatch(r"\d+\.\d+\.\d+(\.dev\d+)?", vestara.__version__)
+class TestSmoke(unittest.TestCase):
+    def test_version_is_pep440_like(self) -> None:
+        self.assertIsNotNone(re.fullmatch(r"\d+\.\d+\.\d+(\.dev\d+)?", vestara.__version__))
+
+    def test_cli_without_arguments_prints_help(self) -> None:
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            rc = main([])
+        self.assertEqual(rc, 0)
+        self.assertIn("usage: vestara", buf.getvalue())
+
+    def test_cli_version(self) -> None:
+        buf = io.StringIO()
+        with self.assertRaises(SystemExit) as ctx:
+            with redirect_stdout(buf):
+                main(["--version"])
+        self.assertEqual(ctx.exception.code, 0)
+        self.assertIn(vestara.__version__, buf.getvalue())
 
 
-def test_cli_without_arguments_prints_help(capsys):
-    assert main([]) == 0
-    assert "usage: vestara" in capsys.readouterr().out
-
-
-def test_cli_version(capsys):
-    with pytest.raises(SystemExit) as exc:
-        main(["--version"])
-    assert exc.value.code == 0
-    assert vestara.__version__ in capsys.readouterr().out
+if __name__ == "__main__":
+    unittest.main()

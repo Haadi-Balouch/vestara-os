@@ -19,6 +19,7 @@
 /live-build/config/*
 !/live-build/config/package-lists/
 !/live-build/config/includes.chroot/
+/live-build/config/includes.chroot/usr/
 !/live-build/config/includes.binary/
 !/live-build/config/hooks/
 !/live-build/config/bootloaders/
