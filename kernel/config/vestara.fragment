@@ -20,7 +20,7 @@ CONFIG_GDB_SCRIPTS=n
 # Clear Debian's build-host certificate paths so our out-of-archive build
 # generates an ephemeral module-signing keypair automatically.
 CONFIG_SYSTEM_TRUSTED_KEYS=""
-CONFIG_SYSTEM_REVOCATION_KEYS=""
+CONFIG_SYSTEM_REVOCATION_LIST=n
 
 # ---- 3. Block layer, loop devices & device-mapper for DFIR ------------------
 CONFIG_BLK_DEV_LOOP=y

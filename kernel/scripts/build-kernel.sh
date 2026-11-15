@@ -51,6 +51,7 @@ cp -f "${BASE_CONFIG}" "${TREE}/.config"
             --disable DEBUG_INFO_DWARF5 \
             --disable DEBUG_INFO_BTF \
             --disable GDB_SCRIPTS \
+            --disable SYSTEM_REVOCATION_LIST \
             --set-str SYSTEM_TRUSTED_KEYS "" \
             --set-str SYSTEM_REVOCATION_KEYS ""
     fi
@@ -63,7 +64,13 @@ echo "==> Verifying kernel .config against ${FRAGMENT}"
 cp -f "${TREE}/.config" "${OUT_DIR}/config-${UPSTREAM_VERSION}${LOCALVERSION}"
 
 if [[ "${1:-}" == "--prep-only" ]]; then
-    echo "==> --prep-only requested: patch applied and .config verified. Skipping compile."
+    echo "==> Compiling patched block-layer objects (smoke check)"
+    (
+        cd "${TREE}"
+        make -j"$(nproc)" prepare scripts
+        make -j"$(nproc)" block/blk-core.o block/ioctl.o block/genhd.o
+    )
+    echo "==> --prep-only succeeded: patched block objects compiled cleanly and .config is verified."
     exit 0
 fi
 

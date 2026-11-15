@@ -21,7 +21,7 @@ failures=0
 
 while IFS= read -r raw_line; do
     line="${raw_line%%#*}"
-    line="$(echo "${line}" | xargs || true)"
+    line="$(echo "${line}" | sed -E 's/^[[:space:]]+//; s/[[:space:]]+$//')"
     [[ -z "${line}" ]] && continue
 
     key="${line%%=*}"
