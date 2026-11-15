@@ -49,6 +49,14 @@ if compgen -G "${REPO_ROOT}/out/*.iso" >/dev/null 2>&1; then
 fi
 
 uname -a > "${PROOF_DIR}/uname-a.txt"
+cat /proc/version > "${PROOF_DIR}/proc-version.txt" 2>/dev/null || true
+
+if [[ "$(uname -r)" == *-vestara* ]]; then
+    echo "==> Capturing live kernel Evidence Device Protection test transcript"
+    sudo bash "${REPO_ROOT}/kernel/tests/test-evidence-protection.sh" \
+        > "${PROOF_DIR}/kernel-test-output.txt" 2>&1 || true
+fi
+
 if dmesg 2>/dev/null | grep -i "VESTARA-EVIDENCE-PROTECT" > "${PROOF_DIR}/dmesg-vestara.txt"; then
     true
 else
@@ -57,7 +65,8 @@ fi
 
 (
     cd "${PROOF_DIR}"
-    sha256sum * > SHA256SUMS.txt 2>/dev/null || true
+    rm -f SHA256SUMS.txt
+    sha256sum * > SHA256SUMS.txt
 )
 
 echo "==> Proof bundle ready in ${PROOF_DIR}:"

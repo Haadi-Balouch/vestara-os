@@ -19,7 +19,11 @@ for vmlinuz in /boot/vmlinuz-*-vestara; do
     if [ -f "$vmlinuz" ]; then
         kver="${vmlinuz#/boot/vmlinuz-}"
         echo "==> Ensuring live-boot initramfs for VESTARA kernel ${kver}"
-        update-initramfs -c -k "${kver}" || update-initramfs -u -k "${kver}"
+        if [ -f "/boot/initrd.img-${kver}" ]; then
+            update-initramfs -u -k "${kver}"
+        else
+            update-initramfs -c -k "${kver}"
+        fi
         for other in /boot/vmlinuz-* /boot/initrd.img-* /boot/config-* /boot/System.map-*; do
             case "$other" in
                 *-vestara) ;;
