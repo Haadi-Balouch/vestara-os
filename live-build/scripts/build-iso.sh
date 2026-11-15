@@ -6,7 +6,8 @@
 # - Copies any custom kernel .deb packages from kernel/out/ into
 #   config/packages.chroot/ (if present; otherwise builds the baseline ISO
 #   with the stock Debian 6.12 kernel).
-# - Runs `lb config` and `lb build`
+# - Runs `lb build` stages and ensures the custom kernel vmlinuz + initrd.img
+#   are staged into binary/live/ before bootloader generation.
 # - Moves the resulting ISO into out/ and writes its SHA-256 and manifest.
 
 set -euo pipefail
@@ -56,9 +57,41 @@ else
 fi
 
 cd "${LB_DIR}"
-sudo lb clean --purge
-lb config
-sudo lb build
+
+if [[ -f "binary/live/filesystem.squashfs" ]] && compgen -G "chroot/boot/vmlinuz-*" >/dev/null 2>&1; then
+    echo "==> Reusing existing chroot and binary/live/filesystem.squashfs"
+else
+    sudo lb clean --purge
+    lb config
+    sudo lb bootstrap
+    sudo lb chroot
+    sudo lb installer
+    sudo lb binary_chroot
+    sudo lb binary_rootfs
+    sudo lb binary_manifest
+    sudo lb binary_package-lists
+fi
+
+echo "==> Staging kernel vmlinuz and initrd.img from chroot/boot/ into binary/live/"
+sudo mkdir -p binary/live .build
+sudo rm -f binary/live/vmlinuz* binary/live/initrd.img*
+sudo cp -fv chroot/boot/vmlinuz-* binary/live/
+sudo cp -fv chroot/boot/initrd.img-* binary/live/
+sudo touch .build/binary_linux-image
+
+sudo rm -f \
+    .build/binary_memtest \
+    .build/binary_grub* \
+    .build/binary_loopback_cfg \
+    .build/binary_syslinux \
+    .build/binary_hdd \
+    .build/binary_iso \
+    .build/binary_netboot \
+    .build/binary_tar \
+    .build/binary_checksums \
+    .build/binary
+
+sudo lb binary
 
 ISO_BUILT="$(ls -1 live-image-amd64.hybrid.iso 2>/dev/null || true)"
 if [[ -z "${ISO_BUILT}" || ! -f "${ISO_BUILT}" ]]; then
@@ -70,6 +103,8 @@ ISO_NAME="vestara-os-0.1.0-${ISO_TAG}-amd64.iso"
 mv -f "${ISO_BUILT}" "${OUT_DIR}/${ISO_NAME}"
 if [[ -f live-image-amd64.packages ]]; then
     cp -f live-image-amd64.packages "${OUT_DIR}/${ISO_NAME%.iso}.packages"
+elif [[ -f chroot.packages.live ]]; then
+    cp -f chroot.packages.live "${OUT_DIR}/${ISO_NAME%.iso}.packages"
 fi
 (
     cd "${OUT_DIR}"
