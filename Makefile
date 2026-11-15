@@ -8,7 +8,7 @@ SHELL := /bin/bash
 
 PYTHON ?= python3
 
-.PHONY: help test kernel-fetch kernel-inspect kernel iso proof clean
+.PHONY: help test kernel-fetch kernel-inspect kernel-prep kernel kernel-test iso proof clean
 
 help: ## Show this help
 	@grep -E '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | \
@@ -23,8 +23,14 @@ kernel-fetch: ## Fetch, verify and extract the pinned Debian 6.12 kernel source
 kernel-inspect: ## Inspect block-layer read-only interfaces in the extracted 6.12 tree
 	bash kernel/scripts/inspect-block-ro.sh
 
-kernel: ## Build the custom VESTARA kernel .deb packages (after patch review)
-	@echo "make kernel: run 'make kernel-inspect' first so we finalise the 6.12 patch against exact line numbers" >&2; exit 1
+kernel-prep: ## Apply the VESTARA kernel patch, generate .patch file, and verify .config
+	bash kernel/scripts/build-kernel.sh --prep-only
+
+kernel: ## Build the custom VESTARA kernel .deb packages
+	bash kernel/scripts/build-kernel.sh
+
+kernel-test: ## Run in-VM Evidence Device Protection tests (requires booted -vestara kernel)
+	bash kernel/tests/test-evidence-protection.sh
 
 iso: ## Build the VESTARA live ISO (baseline stock kernel, or custom kernel if built)
 	bash live-build/scripts/build-iso.sh

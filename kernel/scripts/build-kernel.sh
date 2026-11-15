@@ -1,0 +1,88 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# Fetch/verify Debian's 6.12 kernel source, apply the VESTARA Evidence Device
+# Protection patch + config fragment, verify the resulting .config, and compile
+# `linux-image-*vestara*.deb` via `make bindeb-pkg`.
+
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+KERNEL_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
+# shellcheck source=/dev/null
+source "${KERNEL_DIR}/VERSION"
+
+TREE="${KERNEL_DIR}/src/linux-${UPSTREAM_VERSION}"
+OUT_DIR="${KERNEL_DIR}/out"
+PATCH_FILE="${KERNEL_DIR}/patches/0001-block-evidence-device-protection.patch"
+FRAGMENT="${KERNEL_DIR}/config/vestara.fragment"
+
+mkdir -p "${OUT_DIR}"
+
+if [[ ! -d "${TREE}" ]]; then
+    "${SCRIPT_DIR}/fetch-source.sh"
+fi
+
+echo "==> Applying VESTARA Evidence Device Protection patch to ${TREE}"
+python3 "${SCRIPT_DIR}/apply-vestara-patch.py" "${TREE}" "${PATCH_FILE}"
+
+echo "==> Preparing kernel .config from Debian trixie amd64 base + vestara.fragment"
+BASE_CONFIG="/boot/config-$(uname -r)"
+if [[ ! -f "${BASE_CONFIG}" ]]; then
+    BASE_CONFIG="$(ls -1 /boot/config-6.12*amd64 | sort -V | tail -n1)"
+fi
+echo "    Using base config: ${BASE_CONFIG}"
+
+cp -f "${BASE_CONFIG}" "${TREE}/.config"
+
+(
+    cd "${TREE}"
+    if [[ -x scripts/kconfig/merge_config.sh ]]; then
+        scripts/kconfig/merge_config.sh -m .config "${FRAGMENT}"
+    else
+        cat "${FRAGMENT}" >> .config
+    fi
+    if [[ -x scripts/config ]]; then
+        ./scripts/config \
+            --disable DEBUG_INFO \
+            --enable  DEBUG_INFO_NONE \
+            --disable DEBUG_INFO_DWARF_TOOLCHAIN_DEFAULT \
+            --disable DEBUG_INFO_DWARF4 \
+            --disable DEBUG_INFO_DWARF5 \
+            --disable DEBUG_INFO_BTF \
+            --disable GDB_SCRIPTS \
+            --set-str SYSTEM_TRUSTED_KEYS "" \
+            --set-str SYSTEM_REVOCATION_KEYS ""
+    fi
+    make olddefconfig
+)
+
+echo "==> Verifying kernel .config against ${FRAGMENT}"
+"${SCRIPT_DIR}/check-config.sh" "${TREE}/.config" "${FRAGMENT}"
+
+cp -f "${TREE}/.config" "${OUT_DIR}/config-${UPSTREAM_VERSION}${LOCALVERSION}"
+
+if [[ "${1:-}" == "--prep-only" ]]; then
+    echo "==> --prep-only requested: patch applied and .config verified. Skipping compile."
+    exit 0
+fi
+
+JOBS="$(nproc)"
+echo "==> Building VESTARA kernel .deb packages with -j${JOBS} (this takes ~25-45 min)"
+(
+    cd "${TREE}"
+    nice -n 10 make -j"${JOBS}" bindeb-pkg \
+        LOCALVERSION="${LOCALVERSION}" \
+        KDEB_PKGVERSION="${UPSTREAM_VERSION}-1vestara1"
+)
+
+echo "==> Collecting built .deb packages into ${OUT_DIR}"
+rm -f "${OUT_DIR}/"*.deb
+mv -v "${KERNEL_DIR}/src/"linux-*vestara*.deb "${OUT_DIR}/"
+(
+    cd "${OUT_DIR}"
+    sha256sum *.deb "config-${UPSTREAM_VERSION}${LOCALVERSION}" | tee SHA256SUMS
+)
+
+echo "==> Kernel build complete. Packages in ${OUT_DIR}:"
+ls -lh "${OUT_DIR}"
