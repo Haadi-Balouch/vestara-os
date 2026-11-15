@@ -129,7 +129,16 @@ def patch_ioctl_c(text: str) -> str:
         return text
 
     # 1. Guard BLKROSET in blkdev_roset
-    marker = "static int blkdev_roset(struct block_device *bdev, unsigned int cmd,\n\t\tunsigned long arg)\n{\n\tint n;\n\tint ret;\n\n\tif (!capable(CAP_SYS_ADMIN))\n\t\treturn -EACCES;\n\n\tif (get_user(n, (int __user *)arg))\n\t\treturn -EFAULT;\n"
+    marker = (
+        "static int blkdev_roset(struct block_device *bdev, unsigned cmd,\n"
+        "\t\tunsigned long arg)\n"
+        "{\n"
+        "\tint ret, n;\n\n"
+        "\tif (!capable(CAP_SYS_ADMIN))\n"
+        "\t\treturn -EACCES;\n\n"
+        "\tif (get_user(n, (int __user *)arg))\n"
+        "\t\treturn -EFAULT;\n"
+    )
     replacement_marker = (
         marker
         + "\tif (!n && disk_evidence_protected(bdev->bd_disk)) {\n"
