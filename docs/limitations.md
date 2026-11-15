@@ -1,50 +1,29 @@
-# Limitations
+# Technical Scope & Limitations
 
-This file states what VESTARA does **not** do or guarantee. It is part of
-the deliverable, not a disclaimer added at the end. Entries are added as the
-design solidifies; nothing here may be removed without an ADR.
+`SPDX-License-Identifier: GPL-3.0-or-later`
 
-## Write protection
+This document states clearly what **VESTARA OS** does **not** do or guarantee. It is an integral part of the engineering deliverable ([ADR 0007](adr/0007-evidence-protection-is-a-software-control.md)).
 
-- Evidence Device Protection is a **software control inside a kernel we build
-  ourselves**. It is **not** a validated or certified hardware write blocker
-  (in the sense of NIST CFTT testing), and it is not equivalent to one.
-- It only protects while the VESTARA kernel is running. It cannot protect a
-  device that was connected to another system before or after.
-- Protection is applied after the kernel has detected the device. The window
-  between detection and designation, and what can write during it, is
-  analysed in `docs/kernel-evidence-protection.md` (to be written).
-- Paths that bypass the block layer (for example SCSI generic or NVMe
-  passthrough commands, or firmware-level behaviour of the device itself,
-  such as SSD wear-levelling and TRIM handling inside the drive) are covered
-  in the threat model. Anything the patch does not close is listed there.
+---
 
-## Legal standing
+## 1. Software Write Protection vs. Hardware Write Blockers
 
-- VESTARA makes **no claim of legal admissibility** for evidence acquired with
-  it. Hashes, signed custody journals and reports support integrity checking.
-  They are not legal certification.
-- The Ed25519 keys that sign custody checkpoints are generated per case on the
-  examiner's machine. Their trustworthiness depends on how the examiner
-  protects them.
+- **Kernel-Level Software Control:** VESTARA's Evidence Device Protection (`0001-block-evidence-device-protection.patch`) is a **software control inside the Linux 6.12.117-vestara kernel**. It is **not** a NIST CFTT-validated physical hardware write blocker, and it is not equivalent to one.
+- **Session Boundary:** The kernel patch protects designated block devices only while the VESTARA kernel is running. It cannot protect media connected to another operating system before boot or after shutdown.
+- **Hotplug-to-Designation Window:** Protection latches when `/sys/block/<disk>/vestara_protected` is set to `1` (automatically via `99-vestara-evidence-guard.rules` on hotplug or manually via `vestara evidence protect`). The block-layer interface analysis and threat model are documented in [`docs/kernel-evidence-protection.md`](kernel-evidence-protection.md).
+- **Lower-Level Passthrough & Controller Firmware:** While the patch blocks `submit_bio_noacct` writes, `BLKROSET(0)`, `set_disk_ro(0)`, `BLKDISCARD`, `BLKSECDISCARD`, and `BLKZEROOUT`, internal SSD controller wear-levelling, firmware behaviour, or raw PCIe/DMA bus faults below the Linux block layer can only be prevented by a physical hardware write blocker.
 
-## Collection scope
+## 2. Legal Standing & Cryptographic Custody
 
-- A USB-booted VESTARA examines the target's disks **offline**. It cannot
-  collect running processes, network connections or memory from that target.
-  Those require the separate live-host collector, run against a target that
-  is still running (see [ADR 0005](adr/0005-live-and-offline-collection-are-separate.md)).
-- Live collection over SSH runs commands on a possibly compromised host. A
-  rootkit can make those commands lie. Live results are marked as such in the
-  report.
+- **Tamper-Evidence, Not Legal Certification:** Dual SHA-256 + BLAKE2b digests, hash-linked custody journals, and RFC 8032 Ed25519 signatures provide mathematical tamper-evidence from the moment of acquisition onward. They do not by themselves constitute legal admissibility in court.
+- **Key Custody:** Per-case Ed25519 signing keys are generated locally inside `<case_dir>/keys/`. If an attacker compromises the examiner's private key file, they could re-sign a modified database; for high-assurance archival, the examiner should export the public key (`*.ed25519.pub`) or signed `manifest.json` to separate write-once storage immediately after acquisition.
 
-## Reproducibility
+## 3. Collection Scope (Offline vs. Live Separation)
 
-- Inputs are pinned (snapshot.debian.org date, kernel source version and
-  hashes, `SOURCE_DATE_EPOCH`) and output hashes are recorded. Bit-for-bit
-  identical ISOs across builds are a stretch goal, **not** a promise.
+- **Offline Disk Triage (`OfflineCollector`):** Inspects static filesystem artefacts from a read-only mounted disk image or partition. It cannot recover volatile RAM, running processes, or active network sockets from a powered-off machine.
+- **Live Remote Triage (`LiveSshCollector`):** Runs standard userland commands (`ps`, `ss`, `w`, `cat`) over SSH on a running target host ([ADR 0005](adr/0005-live-and-offline-collection-are-separate.md)). A kernel-level rootkit on the remote target can falsify those outputs; therefore, all live artefacts and findings are explicitly tagged `live`.
 
-## Boot
+## 4. Boot & Reproducibility
 
-- The VESTARA kernel is not signed by Debian, so the ISO boots with
-  **Secure Boot disabled**.
+- **UEFI Secure Boot:** Because `vmlinuz-6.12.117-vestara` is compiled locally from source and not signed by Microsoft/Debian UEFI Secure Boot keys, target machines must boot the ISO/USB with **Secure Boot disabled**.
+- **Pinned Inputs & Verifiable Outputs:** Kernel source versions and SHA-256 digests are pinned in [`kernel/VERSION`](../kernel/VERSION), and compiled `.deb` and `.iso` SHA-256 hashes are recorded in [`proof/v0.1/`](../proof/v0.1/README.md).

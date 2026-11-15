@@ -1,18 +1,27 @@
-# VESTARA live-build configuration
+# VESTARA Live-Build Configuration
 
-Debian Live Build configuration for the VESTARA ISO (SquashFS + OverlayFS).
+`SPDX-License-Identifier: GPL-3.0-or-later`
 
-| Path | Purpose | Status |
-|---|---|---|
-| `auto/config`, `auto/build`, `auto/clean` | live-build entry points (the `lb config` options live here, in git) | next milestone |
-| `config/package-lists/*.list.chroot` | base, forensics, python-deps, desktop | next milestone |
-| `config/includes.chroot/` | udev rules, no-automount policy, systemd units, branding | next milestone |
-| `config/hooks/live/` | chroot hooks (lock down automount, enable services) | next milestone |
-| `config/bootloaders/` | GRUB/isolinux menus, boot parameters, branding | next milestone |
-| `config/archives/` | snapshot.debian.org pin | next milestone |
-| `config/packages.chroot/` | our kernel and `vestara-tools` `.deb`s, copied in at build time (git-ignored) | after the kernel milestone |
-| `scripts/build-iso.sh` | inject our `.deb`s, run `lb build`, hash the ISO | next milestone |
+Debian Live Build (`live-build`) configuration for producing the bootable hybrid BIOS/UEFI **VESTARA OS** ISO (`SquashFS` + `OverlayFS`) on Debian 13 ("trixie") amd64.
 
-The first ISO uses the **stock Debian kernel** to prove that live-build and
-booting work before the kernel changes. The custom kernel replaces it after
-that.
+## Contents
+
+| Path | Purpose |
+| :--- | :--- |
+| [`auto/config`](auto/config), [`auto/build`](auto/build), [`auto/clean`](auto/clean) | `lb config` entry points pinning `--distribution trixie`, `--architectures amd64`, `--binary-images iso-hybrid`, `--bootloaders syslinux,grub-efi`, and forensic boot flags (`noswap ro noautologin`) |
+| [`config/package-lists/vestara-base.list.chroot`](config/package-lists/vestara-base.list.chroot) | Core live-boot, initramfs, systemd, SSH, and investigator shell utilities |
+| [`config/package-lists/vestara-forensics.list.chroot`](config/package-lists/vestara-forensics.list.chroot) | DFIR & storage toolkit (`sleuthkit`, `gddrescue`, `ewf-tools`, `yara`, `cryptsetup`, `lvm2`, `mdadm`, `nvme-cli`, `sqlite3`, `python3-cryptography`, `python3-yaml`) |
+| [`config/includes.chroot/etc/udev/rules.d/99-vestara-evidence-guard.rules`](config/includes.chroot/etc/udev/rules.d/99-vestara-evidence-guard.rules) | Inhibits desktop udisks2 automounting (`UDISKS_AUTO=0`) and sets read-only block posture on hotplugged drives |
+| [`config/includes.chroot/etc/motd`](config/includes.chroot/etc/motd) | Investigator login banner with quick-reference `vestara` CLI commands |
+| [`config/hooks/live/0050-vestara-forensic-policy.hook.chroot`](config/hooks/live/0050-vestara-forensic-policy.hook.chroot) | Masks `swap.target`, creates `/cases`, updates `initramfs` for `6.12.117-vestara`, and ensures the custom `-vestara` kernel is the default boot kernel |
+| [`scripts/build-iso.sh`](scripts/build-iso.sh) | Stages the `vestara` Python engine, playbooks, rules, and `kernel/out/linux-image-*vestara*.deb` into the live chroot, runs `lb build`, and outputs `out/vestara-os-0.1.0-custom-amd64.iso` + `.sha256` |
+
+## Building the ISO
+
+Inside the Debian 13 build VM (`~/vestara`):
+
+```bash
+make iso
+```
+
+The resulting hybrid ISO and its SHA-256 digest are written to `out/vestara-os-0.1.0-custom-amd64.iso`.
