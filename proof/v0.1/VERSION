@@ -1,0 +1,10 @@
+# Pinned kernel source for VESTARA. Read by kernel/scripts/fetch-source.sh.
+# Pinned from the Debian 13.7 (trixie) vestara-build VM on 2026-11-15.
+# SHA-256 values are verified and recorded by kernel/scripts/fetch-source.sh.
+DEBIAN_SOURCE_PACKAGE=linux
+DEBIAN_SOURCE_VERSION=6.12.117-1
+UPSTREAM_VERSION=6.12.117
+LOCALVERSION=-vestara
+DSC_SHA256=041c7af261546dbad4ee57ccb237f02a8697b762be34aed2e1617ed49595942a
+ORIG_TARBALL_SHA256=77cf7a48a73aeaa7cf4f94cb6d17f8fe545bf33a5dd8a56d6428db3a54645c74
+DEBIAN_TARBALL_SHA256=e3f3bec0723f780d9ef2a2b3215aea25d34c61cd884f1f858c9708a846c4f8f9

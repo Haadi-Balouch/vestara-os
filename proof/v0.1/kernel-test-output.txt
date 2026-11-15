@@ -1,0 +1,36 @@
+==> Running kernel: 6.12.117-vestara
+==> Created 8 MiB synthetic evidence disk (SHA-256: 147de9def8c29fd2cd57bd30bd8c6c792b890ac78c03f000693d69d0d434f072)
+==> Attached loop device: /dev/loop0 (loop0)
+==> Designating /dev/loop0 as protected evidence via vestara CLI
+{
+  "device_name": "loop0",
+  "device_ro": true,
+  "disk_ro": true,
+  "kernel_evidence_locked": true,
+  "parent_disk": "loop0",
+  "protection_state": "KERNEL_EVIDENCE_LOCKED_RO",
+  "sysfs_path": "/sys/block/loop0"
+}
+==> Testing root bypass attempts on /dev/loop0
+PASS: BLKROSET(0) rejected on /dev/loop0 (errno=1: Operation not permitted)
+PASS: BLKROGET on /dev/loop0 still reports ro=1
+PASS: BLKDISCARD rejected on /dev/loop0 (errno=1: Operation not permitted)
+PASS: BLKZEROOUT rejected on /dev/loop0 (errno=1: Operation not permitted)
+==> Testing sysfs unlock attempt (writing 0 to /sys/block/loop0/vestara_protected)
+PASS: writing 0 to /sys/block/loop0/vestara_protected was rejected (-EPERM)
+==> Testing direct dd write attempt to /dev/loop0
+PASS: dd write to /dev/loop0 was rejected
+==> Post-attack SHA-256: 147de9def8c29fd2cd57bd30bd8c6c792b890ac78c03f000693d69d0d434f072
+PASS: Evidence image SHA-256 is 100% identical before and after all root write attempts.
+
+==> Recent VESTARA-EVIDENCE-PROTECT kernel log entries:
+[   79.752194] VESTARA-EVIDENCE-PROTECT: disk loop0 locked read-only for session by pid=862 comm=python3
+[   79.859012] VESTARA-EVIDENCE-PROTECT: denied BLKROSET(0) on loop0 (disk loop0) by pid=866 comm=ro_bypass_teste
+[   79.859426] VESTARA-EVIDENCE-PROTECT: denied BLKDISCARD on loop0 by pid=866 comm=ro_bypass_teste
+[   79.859458] VESTARA-EVIDENCE-PROTECT: denied BLKZEROOUT on loop0 by pid=866 comm=ro_bypass_teste
+[   79.914457] VESTARA-EVIDENCE-PROTECT: denied sysfs unlock attempt (val=0) on disk loop0 by pid=870 comm=sh
+[ 2205.151635] VESTARA-EVIDENCE-PROTECT: denied set_disk_ro(0) on protected disk loop0
+[ 2205.735563] VESTARA-EVIDENCE-PROTECT: denied BLKROSET(0) on loop0 (disk loop0) by pid=46283 comm=ro_bypass_teste
+[ 2205.735748] VESTARA-EVIDENCE-PROTECT: denied BLKDISCARD on loop0 by pid=46283 comm=ro_bypass_teste
+[ 2205.735758] VESTARA-EVIDENCE-PROTECT: denied BLKZEROOUT on loop0 by pid=46283 comm=ro_bypass_teste
+[ 2205.795946] VESTARA-EVIDENCE-PROTECT: denied sysfs unlock attempt (val=0) on disk loop0 by pid=46287 comm=sh

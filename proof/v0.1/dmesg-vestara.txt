@@ -1,0 +1,10 @@
+[   79.752194] VESTARA-EVIDENCE-PROTECT: disk loop0 locked read-only for session by pid=862 comm=python3
+[   79.859012] VESTARA-EVIDENCE-PROTECT: denied BLKROSET(0) on loop0 (disk loop0) by pid=866 comm=ro_bypass_teste
+[   79.859426] VESTARA-EVIDENCE-PROTECT: denied BLKDISCARD on loop0 by pid=866 comm=ro_bypass_teste
+[   79.859458] VESTARA-EVIDENCE-PROTECT: denied BLKZEROOUT on loop0 by pid=866 comm=ro_bypass_teste
+[   79.914457] VESTARA-EVIDENCE-PROTECT: denied sysfs unlock attempt (val=0) on disk loop0 by pid=870 comm=sh
+[ 2205.151635] VESTARA-EVIDENCE-PROTECT: denied set_disk_ro(0) on protected disk loop0
+[ 2205.735563] VESTARA-EVIDENCE-PROTECT: denied BLKROSET(0) on loop0 (disk loop0) by pid=46283 comm=ro_bypass_teste
+[ 2205.735748] VESTARA-EVIDENCE-PROTECT: denied BLKDISCARD on loop0 by pid=46283 comm=ro_bypass_teste
+[ 2205.735758] VESTARA-EVIDENCE-PROTECT: denied BLKZEROOUT on loop0 by pid=46283 comm=ro_bypass_teste
+[ 2205.795946] VESTARA-EVIDENCE-PROTECT: denied sysfs unlock attempt (val=0) on disk loop0 by pid=46287 comm=sh

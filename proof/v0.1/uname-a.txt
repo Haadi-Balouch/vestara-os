@@ -1,0 +1,1 @@
+Linux vestara 6.12.117-vestara #1vestara1 SMP PREEMPT_DYNAMIC Sun Nov 15 11:12:16 EST 2026 x86_64 GNU/Linux

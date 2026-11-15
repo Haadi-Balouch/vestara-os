@@ -1,0 +1,73 @@
+# SPDX-License-Identifier: GPL-2.0-only
+#
+# VESTARA OS kernel configuration fragment (merged on top of Debian 13 trixie
+# amd64 config via scripts/kconfig/merge_config.sh or olddefconfig).
+# Every option is documented with its forensic or build rationale.
+
+# ---- 1. Build size & speed on the build VM (ADR 0002) -----------------------
+# Debian's stock config enables full DWARF/BTF debug info, which inflates the
+# build directory to ~40 GB and doubles link/package time. Disabling debug info
+# keeps the build tree around ~8 GB and produces lean linux-image .debs.
+CONFIG_DEBUG_INFO=n
+CONFIG_DEBUG_INFO_NONE=y
+CONFIG_DEBUG_INFO_DWARF_TOOLCHAIN_DEFAULT=n
+CONFIG_DEBUG_INFO_DWARF4=n
+CONFIG_DEBUG_INFO_DWARF5=n
+CONFIG_DEBUG_INFO_BTF=n
+CONFIG_GDB_SCRIPTS=n
+
+# ---- 2. Module signing keys (ADR 0002) --------------------------------------
+# Clear Debian's build-host certificate paths so our out-of-archive build
+# generates an ephemeral module-signing keypair automatically.
+CONFIG_SYSTEM_TRUSTED_KEYS=""
+CONFIG_SYSTEM_REVOCATION_LIST=n
+
+# ---- 3. Block layer, loop devices & device-mapper for DFIR ------------------
+CONFIG_BLK_DEV_LOOP=y
+CONFIG_BLK_DEV_DM=m
+CONFIG_DM_CRYPT=m
+CONFIG_DM_VERITY=m
+CONFIG_DM_SNAPSHOT=m
+
+# ---- 4. Forensic filesystems (read-only analysis of suspect disks) ----------
+CONFIG_EXT4_FS=m
+CONFIG_XFS_FS=m
+CONFIG_BTRFS_FS=m
+CONFIG_F2FS_FS=m
+CONFIG_EXFAT_FS=m
+CONFIG_NTFS3_FS=m
+CONFIG_ISO9660_FS=m
+CONFIG_UDF_FS=m
+CONFIG_SQUASHFS=m
+CONFIG_SQUASHFS_XZ=y
+CONFIG_SQUASHFS_ZSTD=y
+CONFIG_OVERLAY_FS=m
+
+# ---- 5. Audit & kernel logging for Evidence Device Protection ---------------
+CONFIG_AUDIT=y
+CONFIG_PRINTK=y
+CONFIG_IKCONFIG=y
+CONFIG_IKCONFIG_PROC=y
+
+# ---- 6. Forensic attack-surface reduction & build-time optimisation ---------
+# Disable non-forensic consumer/industrial subsystems (TV tuners, sound cards,
+# amateur radio, Infiniband RDMA, automotive CAN, legacy PCMCIA/FireWire,
+# staging drivers, and multi-million-line 3D gaming GPU drivers) while keeping
+# full storage (SATA/NVMe/USB/UAS/SCSI/VirtIO), filesystem, network, and
+# framebuffer/VM display support.
+CONFIG_STAGING=n
+CONFIG_INFINIBAND=n
+CONFIG_MEDIA_SUPPORT=n
+CONFIG_SOUND=n
+CONFIG_IIO=n
+CONFIG_ISDN=n
+CONFIG_CAN=n
+CONFIG_HAMRADIO=n
+CONFIG_BT=n
+CONFIG_FIREWIRE=n
+CONFIG_PCCARD=n
+CONFIG_FPGA=n
+CONFIG_DRM_AMDGPU=n
+CONFIG_DRM_RADEON=n
+CONFIG_DRM_NOUVEAU=n
+CONFIG_DRM_XE=n

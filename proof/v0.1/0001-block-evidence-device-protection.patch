@@ -1,0 +1,201 @@
+From: Abdul Haadi <haadi.baloch.2004@gmail.com>
+Subject: [PATCH] block: add VESTARA irreversible Evidence Device Protection
+SPDX-License-Identifier: GPL-2.0-only
+
+Adds a one-way per-session evidence protection latch (GD_EVIDENCE_PROTECTED)
+exposed at /sys/block/<disk>/vestara_protected. Once set to 1:
+  - get_disk_ro() and bdev_read_only() return 1 for the disk and all partitions
+  - BLKROSET(0), set_disk_ro(0), and sysfs unlock attempts are rejected (-EPERM)
+    and logged with VESTARA-EVIDENCE-PROTECT
+  - BLKDISCARD, BLKSECDISCARD, and BLKZEROOUT are rejected (-EPERM)
+  - bio_check_ro() actively fails write bios in submit_bio_noacct() with -EIO
+---
+--- a/include/linux/blkdev.h
++++ b/include/linux/blkdev.h
+@@ -171,6 +171,7 @@
+ #define GD_ADDED			4
+ #define GD_SUPPRESS_PART_SCAN		5
+ #define GD_OWNS_QUEUE			6
++#define GD_EVIDENCE_PROTECTED		7
+ 
+ 	struct mutex open_mutex;	/* open/close mutex */
+ 	unsigned open_partitions;	/* number of open partitions */
+@@ -820,10 +821,16 @@
+ 	atomic_andnot(flag, &bdev->__bd_flags);
+ }
+ 
++static inline bool disk_evidence_protected(const struct gendisk *disk)
++{
++	return test_bit(GD_EVIDENCE_PROTECTED, &disk->state);
++}
++
+ static inline int get_disk_ro(struct gendisk *disk)
+ {
+ 	return bdev_test_flag(disk->part0, BD_READ_ONLY) ||
+-		test_bit(GD_READ_ONLY, &disk->state);
++		test_bit(GD_READ_ONLY, &disk->state) ||
++		disk_evidence_protected(disk);
+ }
+ 
+ static inline int bdev_read_only(struct block_device *bdev)
+--- a/block/blk-core.c
++++ b/block/blk-core.c
+@@ -513,14 +513,22 @@
+ late_initcall(fail_make_request_debugfs);
+ #endif /* CONFIG_FAIL_MAKE_REQUEST */
+ 
+-static inline void bio_check_ro(struct bio *bio)
++static inline bool bio_check_ro(struct bio *bio)
+ {
+ 	if (op_is_write(bio_op(bio)) && bdev_read_only(bio->bi_bdev)) {
+ 		if (op_is_flush(bio->bi_opf) && !bio_sectors(bio))
+-			return;
++			return false;
++
++		if (disk_evidence_protected(bio->bi_bdev->bd_disk)) {
++			pr_warn_ratelimited(
++				"VESTARA-EVIDENCE-PROTECT: blocked write bio (op=0x%x) to protected device %pg by pid=%d comm=%s\n",
++				(__force unsigned int)bio_op(bio), bio->bi_bdev,
++				task_pid_nr(current), current->comm);
++			return true;
++		}
+ 
+ 		if (bdev_test_flag(bio->bi_bdev, BD_RO_WARNED))
+-			return;
++			return false;
+ 
+ 		bdev_set_flag(bio->bi_bdev, BD_RO_WARNED);
+ 
+@@ -531,6 +539,7 @@
+ 		pr_warn("Trying to write to read-only block-device %pg\n",
+ 			bio->bi_bdev);
+ 	}
++	return false;
+ }
+ 
+ static noinline int should_fail_bio(struct bio *bio)
+@@ -785,7 +794,8 @@
+ 
+ 	if (should_fail_bio(bio))
+ 		goto end_io;
+-	bio_check_ro(bio);
++	if (unlikely(bio_check_ro(bio)))
++		goto end_io;
+ 	if (!bio_flagged(bio, BIO_REMAPPED)) {
+ 		if (unlikely(bio_check_eod(bio)))
+ 			goto end_io;
+--- a/block/ioctl.c
++++ b/block/ioctl.c
+@@ -449,6 +449,12 @@
+ 
+ 	if (get_user(n, (int __user *)arg))
+ 		return -EFAULT;
++	if (!n && disk_evidence_protected(bdev->bd_disk)) {
++		pr_warn("VESTARA-EVIDENCE-PROTECT: denied BLKROSET(0) on %pg (disk %s) by pid=%d comm=%s\n",
++			bdev, bdev->bd_disk->disk_name,
++			task_pid_nr(current), current->comm);
++		return -EPERM;
++	}
+ 	if (bdev->bd_disk->fops->set_read_only) {
+ 		ret = bdev->bd_disk->fops->set_read_only(bdev, n);
+ 		if (ret)
+@@ -571,10 +577,25 @@
+ 	case BLKROSET:
+ 		return blkdev_roset(bdev, cmd, arg);
+ 	case BLKDISCARD:
++		if (disk_evidence_protected(bdev->bd_disk)) {
++			pr_warn("VESTARA-EVIDENCE-PROTECT: denied BLKDISCARD on %pg by pid=%d comm=%s\n",
++				bdev, task_pid_nr(current), current->comm);
++			return -EPERM;
++		}
+ 		return blk_ioctl_discard(bdev, mode, arg);
+ 	case BLKSECDISCARD:
++		if (disk_evidence_protected(bdev->bd_disk)) {
++			pr_warn("VESTARA-EVIDENCE-PROTECT: denied BLKSECDISCARD on %pg by pid=%d comm=%s\n",
++				bdev, task_pid_nr(current), current->comm);
++			return -EPERM;
++		}
+ 		return blk_ioctl_secure_erase(bdev, mode, argp);
+ 	case BLKZEROOUT:
++		if (disk_evidence_protected(bdev->bd_disk)) {
++			pr_warn("VESTARA-EVIDENCE-PROTECT: denied BLKZEROOUT on %pg by pid=%d comm=%s\n",
++				bdev, task_pid_nr(current), current->comm);
++			return -EPERM;
++		}
+ 		return blk_ioctl_zeroout(bdev, mode, arg);
+ 	case BLKGETDISKSEQ:
+ 		return put_u64(argp, bdev->bd_disk->diskseq);
+--- a/block/genhd.c
++++ b/block/genhd.c
+@@ -968,6 +968,43 @@
+ 	struct gendisk *disk = dev_to_disk(dev);
+ 
+ 	return sprintf(buf, "%d\n", get_disk_ro(disk) ? 1 : 0);
++}
++
++static ssize_t vestara_protected_show(struct device *dev,
++				      struct device_attribute *attr, char *buf)
++{
++	struct gendisk *disk = dev_to_disk(dev);
++
++	return sprintf(buf, "%d\n", disk_evidence_protected(disk) ? 1 : 0);
++}
++
++static ssize_t vestara_protected_store(struct device *dev,
++				       struct device_attribute *attr,
++				       const char *buf, size_t count)
++{
++	struct gendisk *disk = dev_to_disk(dev);
++	int val;
++
++	if (!capable(CAP_SYS_ADMIN))
++		return -EACCES;
++	if (kstrtoint(buf, 10, &val))
++		return -EINVAL;
++	if (val != 1) {
++		if (disk_evidence_protected(disk)) {
++			pr_warn("VESTARA-EVIDENCE-PROTECT: denied sysfs unlock attempt (val=%d) on disk %s by pid=%d comm=%s\n",
++				val, disk->disk_name,
++				task_pid_nr(current), current->comm);
++			return -EPERM;
++		}
++		return -EINVAL;
++	}
++	if (!test_and_set_bit(GD_EVIDENCE_PROTECTED, &disk->state)) {
++		set_bit(GD_READ_ONLY, &disk->state);
++		bdev_set_flag(disk->part0, BD_READ_ONLY);
++		pr_info("VESTARA-EVIDENCE-PROTECT: disk %s locked read-only for session by pid=%d comm=%s\n",
++			disk->disk_name, task_pid_nr(current), current->comm);
++	}
++	return count;
+ }
+ 
+ ssize_t part_size_show(struct device *dev,
+@@ -1079,6 +1116,7 @@
+ static DEVICE_ATTR(removable, 0444, disk_removable_show, NULL);
+ static DEVICE_ATTR(hidden, 0444, disk_hidden_show, NULL);
+ static DEVICE_ATTR(ro, 0444, disk_ro_show, NULL);
++static DEVICE_ATTR(vestara_protected, 0644, vestara_protected_show, vestara_protected_store);
+ static DEVICE_ATTR(size, 0444, part_size_show, NULL);
+ static DEVICE_ATTR(alignment_offset, 0444, disk_alignment_offset_show, NULL);
+ static DEVICE_ATTR(discard_alignment, 0444, disk_discard_alignment_show, NULL);
+@@ -1127,6 +1165,7 @@
+ 	&dev_attr_removable.attr,
+ 	&dev_attr_hidden.attr,
+ 	&dev_attr_ro.attr,
++	&dev_attr_vestara_protected.attr,
+ 	&dev_attr_size.attr,
+ 	&dev_attr_alignment_offset.attr,
+ 	&dev_attr_discard_alignment.attr,
+@@ -1488,6 +1527,11 @@
+  */
+ void set_disk_ro(struct gendisk *disk, bool read_only)
+ {
++	if (!read_only && disk_evidence_protected(disk)) {
++		pr_warn("VESTARA-EVIDENCE-PROTECT: denied set_disk_ro(0) on protected disk %s\n",
++			disk->disk_name);
++		return;
++	}
+ 	if (read_only) {
+ 		if (test_and_set_bit(GD_READ_ONLY, &disk->state))
+ 			return;
