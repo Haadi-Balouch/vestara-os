@@ -35,8 +35,8 @@ kernel-test: ## Run in-VM Evidence Device Protection tests (requires booted -ves
 iso: ## Build the VESTARA live ISO (baseline stock kernel, or custom kernel if built)
 	bash live-build/scripts/build-iso.sh
 
-proof: ## Collect proof-of-customisation artefacts into proof/<tag>/
-	@echo "make proof: not implemented yet" >&2; exit 1
+proof: ## Collect proof-of-customisation artefacts into proof/v0.1/
+	bash tools/collect-proof.sh
 
 clean: ## Remove Python build artefacts
 	find vestara -type d \( -name __pycache__ -o -name .pytest_cache -o -name '*.egg-info' \) -prune -exec rm -rf {} +

@@ -22,10 +22,15 @@ echo "==> Staging vestara Python toolkit into live-build includes.chroot"
 PY_DEST="${LB_DIR}/config/includes.chroot/usr/lib/python3/dist-packages"
 BIN_DEST="${LB_DIR}/config/includes.chroot/usr/local/bin"
 DOC_DEST="${LB_DIR}/config/includes.chroot/usr/share/doc/vestara"
+SHARE_DEST="${LB_DIR}/config/includes.chroot/usr/share/vestara"
 
-rm -rf "${PY_DEST}/vestara"
-mkdir -p "${PY_DEST}" "${BIN_DEST}" "${DOC_DEST}"
+rm -rf "${PY_DEST}/vestara" "${SHARE_DEST}"
+mkdir -p "${PY_DEST}" "${BIN_DEST}" "${DOC_DEST}" "${SHARE_DEST}"
 cp -a "${REPO_ROOT}/vestara/src/vestara" "${PY_DEST}/vestara"
+cp -a "${REPO_ROOT}/vestara/playbooks" "${SHARE_DEST}/playbooks"
+cp -a "${REPO_ROOT}/vestara/rules" "${SHARE_DEST}/rules"
+cp -a "${REPO_ROOT}/testdata" "${SHARE_DEST}/testdata"
+cp -a "${REPO_ROOT}/kernel/tests" "${SHARE_DEST}/kernel-tests"
 cp -a "${REPO_ROOT}/docs/limitations.md" "${DOC_DEST}/limitations.md"
 
 cat > "${BIN_DEST}/vestara" <<'EOF'

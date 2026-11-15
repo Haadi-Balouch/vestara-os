@@ -5,11 +5,17 @@
 
 set -e
 
+LINUX_PKG_ARG="--linux-packages linux-image"
+if ls config/packages.chroot/linux-image-*vestara*.deb >/dev/null 2>&1; then
+    LINUX_PKG_ARG="--linux-packages none"
+fi
+
 lb config noauto \
     --mode debian \
     --distribution trixie \
     --architectures amd64 \
     --linux-flavours amd64 \
+    ${LINUX_PKG_ARG} \
     --archive-areas "main" \
     --debian-installer false \
     --binary-images iso-hybrid \

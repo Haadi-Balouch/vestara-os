@@ -10,6 +10,8 @@ import sys
 
 from vestara import __version__
 from vestara.case.db import CaseWorkspace
+from vestara.correlation.engine import CorrelationEngine
+from vestara.dashboard.server import create_dashboard_server
 from vestara.evidence.custody import CustodyChain
 from vestara.evidence.manifest import export_signed_manifest, verify_signed_manifest
 from vestara.evidence.protection import (
@@ -18,6 +20,10 @@ from vestara.evidence.protection import (
     designate_device_protected,
 )
 from vestara.evidence.verify import acquire_into_case, verify_evidence_image
+from vestara.orchestrator.collectors.live_ssh.collector import LiveSshCollector
+from vestara.orchestrator.playbook import load_playbook
+from vestara.orchestrator.runner import PlaybookRunner
+from vestara.reporting.report import export_case_report_package
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -131,6 +137,56 @@ def build_parser() -> argparse.ArgumentParser:
     )
     man_ver.add_argument("manifest_path", help="Path to the manifest JSON file")
 
+    # ---- vestara playbook ---------------------------------------------------
+    pb_p = sub.add_parser("playbook", help="Execute offline or live-SSH investigation playbooks")
+    pb_sub = pb_p.add_subparsers(dest="pb_cmd", required=True)
+
+    pb_off = pb_sub.add_parser(
+        "run-offline",
+        help="Run an offline playbook against a read-only mounted filesystem tree",
+    )
+    pb_off.add_argument("case_dir", help="Path to the case directory")
+    pb_off.add_argument("playbook", help="Path to the offline playbook YAML file")
+    pb_off.add_argument("mounted_root", help="Path to the mounted root directory")
+    pb_off.add_argument("--actor", default="", help="Actor name (defaults to case examiner)")
+
+    pb_live = pb_sub.add_parser(
+        "run-live",
+        help="Run a live-host triage playbook over SSH",
+    )
+    pb_live.add_argument("case_dir", help="Path to the case directory")
+    pb_live.add_argument("playbook", help="Path to the live playbook YAML file")
+    pb_live.add_argument("host", help="Target hostname or IP")
+    pb_live.add_argument("--user", default="root", help="SSH username (default: root)")
+    pb_live.add_argument("--port", type=int, default=22, help="SSH port (default: 22)")
+    pb_live.add_argument("--identity-file", default=None, help="Optional SSH private key path")
+    pb_live.add_argument("--actor", default="", help="Actor name (defaults to case examiner)")
+
+    # ---- vestara correlate --------------------------------------------------
+    corr_p = sub.add_parser(
+        "correlate",
+        help="Normalise collected artefacts into a UTC timeline and run MITRE ATT&CK rules",
+    )
+    corr_p.add_argument("case_dir", help="Path to the case directory")
+    corr_p.add_argument("--actor", default="", help="Actor name (defaults to case examiner)")
+
+    # ---- vestara report -----------------------------------------------------
+    rep_p = sub.add_parser(
+        "report",
+        help="Export a self-contained HTML forensic report and signed manifest package",
+    )
+    rep_p.add_argument("case_dir", help="Path to the case directory")
+    rep_p.add_argument("output_dir", help="Destination directory for report.html and manifest.json")
+    rep_p.add_argument("--actor", default="", help="Actor name (defaults to case examiner)")
+
+    # ---- vestara dashboard --------------------------------------------------
+    dash_p = sub.add_parser(
+        "dashboard",
+        help="Launch the local-only (127.0.0.1) DFIR web dashboard",
+    )
+    dash_p.add_argument("case_dir", help="Path to the case directory")
+    dash_p.add_argument("--port", type=int, default=8484, help="Local port (default: 8484)")
+
     return parser
 
 
@@ -238,6 +294,74 @@ def main(argv: list[str] | None = None) -> int:
                 res = verify_signed_manifest(args.manifest_path)
                 _print_json(res.to_dict())
                 return 0 if res.valid else 5
+
+        if args.command == "playbook":
+            ws = CaseWorkspace(args.case_dir)
+            actor = args.actor or ws.load_metadata().examiner
+            pb = load_playbook(args.playbook)
+            runner = PlaybookRunner(ws)
+            if args.pb_cmd == "run-offline":
+                collected = runner.run_offline_playbook(pb, args.mounted_root, actor=actor)
+                _print_json(
+                    {
+                        "playbook_id": pb.playbook_id,
+                        "acquisition_mode": pb.acquisition_mode,
+                        "artifacts_collected": [c.to_dict() for c in collected],
+                    }
+                )
+                return 0
+            if args.pb_cmd == "run-live":
+                target_str = f"{args.user}@{args.host}" if "@" not in args.host else args.host
+                collector = LiveSshCollector(
+                    ssh_target=target_str,
+                    ssh_port=args.port,
+                    identity_file=args.identity_file,
+                )
+                collected = runner.run_live_ssh_playbook(pb, collector, actor=actor)
+                _print_json(
+                    {
+                        "playbook_id": pb.playbook_id,
+                        "acquisition_mode": pb.acquisition_mode,
+                        "artifacts_collected": [c.to_dict() for c in collected],
+                    }
+                )
+                return 0
+
+        if args.command == "correlate":
+            ws = CaseWorkspace(args.case_dir)
+            actor = args.actor or ws.load_metadata().examiner
+            events, findings = CorrelationEngine(ws).run(actor=actor)
+            _print_json(
+                {
+                    "timeline_events_count": len(events),
+                    "findings_count": len(findings),
+                    "findings": [f.to_dict() for f in findings],
+                }
+            )
+            return 0
+
+        if args.command == "report":
+            ws = CaseWorkspace(args.case_dir)
+            actor = args.actor or ws.load_metadata().examiner
+            paths = export_case_report_package(ws, args.output_dir, actor=actor)
+            _print_json(
+                {
+                    "status": "report_exported",
+                    "files": {k: str(v) for k, v in paths.items()},
+                }
+            )
+            return 0
+
+        if args.command == "dashboard":
+            srv = create_dashboard_server(args.case_dir, host="127.0.0.1", port=args.port)
+            print(f"VESTARA local dashboard listening on http://127.0.0.1:{args.port}")
+            try:
+                srv.serve_forever()
+            except KeyboardInterrupt:
+                pass
+            finally:
+                srv.server_close()
+            return 0
 
     except EvidenceProtectionError as exc:
         print(f"PROTECTION ERROR: {exc}", file=sys.stderr)

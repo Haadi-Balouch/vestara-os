@@ -5,9 +5,27 @@
 # 1. Mask swap.target so systemd never activates a swap partition found on an
 #    attached evidence disk.
 # 2. Create /cases with mode 0755 for investigation workspaces.
+# 3. If the custom VESTARA kernel (`*-vestara`) is installed, ensure its
+#    initramfs is generated with live-boot hooks and make it the sole kernel
+#    in /boot so syslinux/GRUB boots `-vestara` by default.
 
 set -e
 
 systemctl mask swap.target || true
 mkdir -p /cases
 chmod 0755 /cases
+
+for vmlinuz in /boot/vmlinuz-*-vestara; do
+    if [ -f "$vmlinuz" ]; then
+        kver="${vmlinuz#/boot/vmlinuz-}"
+        echo "==> Ensuring live-boot initramfs for VESTARA kernel ${kver}"
+        update-initramfs -c -k "${kver}" || update-initramfs -u -k "${kver}"
+        for other in /boot/vmlinuz-* /boot/initrd.img-* /boot/config-* /boot/System.map-*; do
+            case "$other" in
+                *-vestara) ;;
+                *) rm -f "$other" ;;
+            esac
+        done
+        break
+    fi
+done

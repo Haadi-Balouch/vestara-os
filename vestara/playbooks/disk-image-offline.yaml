@@ -1,0 +1,31 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+playbook_id: disk-image-offline
+title: Offline Linux Disk Image Triage & Persistence Playbook
+acquisition_mode: offline
+description: Collects static authentication logs, accounts, SSH keys, cron persistence, and shell history from a read-only mounted Linux disk image.
+steps:
+  - step_id: passwd-accounts
+    title: Collect /etc/passwd account table
+    collector: offline_passwd
+    target: /etc/passwd
+    description: Inspect local user accounts and UID 0 privileges
+  - step_id: auth-log
+    title: Collect /var/log/auth.log authentication events
+    collector: offline_auth_log
+    target: /var/log/auth.log
+    description: Extract SSH authentication failures, logins, and sudo invocations
+  - step_id: cron-persistence
+    title: Collect /etc/crontab scheduled tasks
+    collector: offline_cron
+    target: /etc/crontab
+    description: Detect scheduled persistence entries
+  - step_id: root-ssh-keys
+    title: Collect /root/.ssh/authorized_keys
+    collector: offline_ssh_keys
+    target: /root/.ssh/authorized_keys
+    description: Identify unauthorized SSH public keys planted for root access
+  - step_id: root-bash-history
+    title: Collect /root/.bash_history
+    collector: offline_bash_history
+    target: /root/.bash_history
+    description: Recover interactive commands executed as root

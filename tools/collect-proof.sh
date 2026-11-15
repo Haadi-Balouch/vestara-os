@@ -1,0 +1,64 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# Collect all CLO-2 Proof-of-OS-Customization artefacts into proof/v0.1/.
+
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
+PROOF_DIR="${REPO_ROOT}/proof/v0.1"
+
+mkdir -p "${PROOF_DIR}"
+
+echo "==> Collecting CLO-2 Proof of OS Customization into ${PROOF_DIR}"
+
+cp -vf "${REPO_ROOT}/kernel/VERSION" "${PROOF_DIR}/VERSION"
+cp -vf "${REPO_ROOT}/kernel/config/vestara.fragment" "${PROOF_DIR}/vestara.fragment"
+
+if [[ -f "${REPO_ROOT}/kernel/patches/0001-block-evidence-device-protection.patch" ]]; then
+    cp -vf "${REPO_ROOT}/kernel/patches/0001-block-evidence-device-protection.patch" \
+        "${PROOF_DIR}/0001-block-evidence-device-protection.patch"
+fi
+
+for cfg in "${REPO_ROOT}"/kernel/out/config-* /boot/config-*-vestara; do
+    if [[ -f "${cfg}" ]]; then
+        cp -vf "${cfg}" "${PROOF_DIR}/$(basename "${cfg}")"
+        break
+    fi
+done
+
+if compgen -G "${REPO_ROOT}/kernel/out/*.deb" >/dev/null 2>&1; then
+    (
+        cd "${REPO_ROOT}/kernel/out"
+        sha256sum *.deb > "${PROOF_DIR}/kernel-debs.sha256"
+    )
+    echo "    Recorded kernel .deb SHA-256 digests in ${PROOF_DIR}/kernel-debs.sha256"
+fi
+
+if compgen -G "${REPO_ROOT}/out/*.iso" >/dev/null 2>&1; then
+    (
+        cd "${REPO_ROOT}/out"
+        sha256sum *.iso > "${PROOF_DIR}/iso.sha256"
+    )
+    for pkglist in "${REPO_ROOT}"/out/*.packages; do
+        if [[ -f "${pkglist}" ]]; then
+            cp -vf "${pkglist}" "${PROOF_DIR}/$(basename "${pkglist}")"
+        fi
+    done
+fi
+
+uname -a > "${PROOF_DIR}/uname-a.txt"
+if dmesg 2>/dev/null | grep -i "VESTARA-EVIDENCE-PROTECT" > "${PROOF_DIR}/dmesg-vestara.txt"; then
+    true
+else
+    sudo dmesg 2>/dev/null | grep -i "VESTARA-EVIDENCE-PROTECT" > "${PROOF_DIR}/dmesg-vestara.txt" || true
+fi
+
+(
+    cd "${PROOF_DIR}"
+    sha256sum * > SHA256SUMS.txt 2>/dev/null || true
+)
+
+echo "==> Proof bundle ready in ${PROOF_DIR}:"
+ls -lh "${PROOF_DIR}"

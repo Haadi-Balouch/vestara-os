@@ -1,6 +1,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Core live-system and investigator shell packages
+initramfs-tools
 live-boot
+live-boot-initramfs-tools
 live-config
 live-config-systemd
 systemd-sysv

@@ -1,0 +1,36 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+playbook_id: linux-compromise-live
+title: Live Linux Host Volatile & Compromise Triage Playbook (SSH)
+acquisition_mode: live
+description: Collects running processes, network sockets, active logins, auth logs, cron persistence, and SSH keys from a live target over SSH.
+steps:
+  - step_id: running-processes
+    title: Collect running process table (ps auxww)
+    collector: live_processes
+    target: ps_auxww
+    description: Capture volatile process tree and command-line arguments
+  - step_id: network-sockets
+    title: Collect active network listeners and connections (ss -tulnp)
+    collector: live_network_sockets
+    target: ss_tulnp
+    description: Identify active C2 connections, reverse shells, and rogue listeners
+  - step_id: logged-in-users
+    title: Collect active user sessions (w)
+    collector: live_logged_in_users
+    target: w_sessions
+    description: Enumerate currently logged-in users and source IPs
+  - step_id: live-auth-log
+    title: Collect /var/log/auth.log from live host
+    collector: live_auth_log
+    target: /var/log/auth.log
+    description: Capture recent SSH and sudo authentication logs
+  - step_id: live-cron
+    title: Collect /etc/crontab and /etc/cron.d from live host
+    collector: live_cron
+    target: /etc/crontab
+    description: Check scheduled persistence on the running target
+  - step_id: live-ssh-keys
+    title: Collect authorized_keys from live host
+    collector: live_ssh_keys
+    target: authorized_keys
+    description: Inspect authorized_keys on the running target

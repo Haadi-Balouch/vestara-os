@@ -60,6 +60,18 @@ def export_signed_manifest(
             )
         entries = [e.to_dict() for e in chain.list_entries()]
         checkpoints = [c.to_dict() for c in chain.list_checkpoints()]
+        artifacts = [
+            dict(r)
+            for r in conn.execute(
+                "SELECT * FROM artifacts ORDER BY collected_at ASC, artifact_id ASC"
+            ).fetchall()
+        ]
+        findings = [
+            dict(r)
+            for r in conn.execute(
+                "SELECT * FROM correlation_findings ORDER BY first_seen ASC, finding_id ASC"
+            ).fetchall()
+        ]
 
     exported_at = utc_now_iso()
     body = {
@@ -67,6 +79,8 @@ def export_signed_manifest(
         "exported_at": exported_at,
         "case": meta.to_dict(),
         "evidence_items": evidence,
+        "artifacts": artifacts,
+        "correlation_findings": findings,
         "custody_journal": entries,
         "custody_checkpoints": checkpoints,
     }

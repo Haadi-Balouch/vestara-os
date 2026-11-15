@@ -60,6 +60,48 @@ CREATE TABLE IF NOT EXISTS custody_checkpoints (
     public_key_hex  TEXT NOT NULL,
     signature_hex   TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS artifacts (
+    artifact_id      TEXT PRIMARY KEY,
+    playbook_id      TEXT NOT NULL,
+    step_id          TEXT NOT NULL,
+    acquisition_mode TEXT NOT NULL CHECK (acquisition_mode IN ('offline', 'live')),
+    source_origin    TEXT NOT NULL,
+    stored_path      TEXT NOT NULL,
+    size_bytes       INTEGER NOT NULL,
+    sha256           TEXT NOT NULL,
+    blake2b          TEXT NOT NULL,
+    collected_at     TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS timeline_events (
+    event_id            TEXT PRIMARY KEY,
+    timestamp           TEXT NOT NULL,
+    source_artifact_id  TEXT NOT NULL REFERENCES artifacts(artifact_id),
+    acquisition_mode    TEXT NOT NULL CHECK (acquisition_mode IN ('offline', 'live')),
+    event_type          TEXT NOT NULL,
+    actor               TEXT NOT NULL,
+    subject             TEXT NOT NULL,
+    summary             TEXT NOT NULL,
+    attributes_json     TEXT NOT NULL,
+    artifact_sha256     TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS correlation_findings (
+    finding_id          TEXT PRIMARY KEY,
+    rule_id             TEXT NOT NULL,
+    title               TEXT NOT NULL,
+    severity            TEXT NOT NULL,
+    mitre_tactic        TEXT NOT NULL,
+    mitre_technique     TEXT NOT NULL,
+    acquisition_modes   TEXT NOT NULL,
+    first_seen          TEXT NOT NULL,
+    last_seen           TEXT NOT NULL,
+    rationale           TEXT NOT NULL,
+    event_ids_json      TEXT NOT NULL,
+    artifact_ids_json   TEXT NOT NULL,
+    provenance_json     TEXT NOT NULL
+);
 """
 
 
@@ -125,6 +167,7 @@ class CaseWorkspace:
         self.db_path = self.root_dir / "case.sqlite"
         self.keys_dir = self.root_dir / "keys"
         self.evidence_dir = self.root_dir / "evidence"
+        self.artifacts_dir = self.root_dir / "artifacts"
         self.exports_dir = self.root_dir / "exports"
 
     @contextmanager
@@ -161,6 +204,7 @@ class CaseWorkspace:
         ws.root_dir.mkdir(parents=True, exist_ok=True)
         ws.keys_dir.mkdir(parents=True, exist_ok=True)
         ws.evidence_dir.mkdir(parents=True, exist_ok=True)
+        ws.artifacts_dir.mkdir(parents=True, exist_ok=True)
         ws.exports_dir.mkdir(parents=True, exist_ok=True)
 
         kp = keypair or SigningKeyPair.generate()
