@@ -48,3 +48,26 @@ CONFIG_AUDIT=y
 CONFIG_PRINTK=y
 CONFIG_IKCONFIG=y
 CONFIG_IKCONFIG_PROC=y
+
+# ---- 6. Forensic attack-surface reduction & build-time optimisation ---------
+# Disable non-forensic consumer/industrial subsystems (TV tuners, sound cards,
+# amateur radio, Infiniband RDMA, automotive CAN, legacy PCMCIA/FireWire,
+# staging drivers, and multi-million-line 3D gaming GPU drivers) while keeping
+# full storage (SATA/NVMe/USB/UAS/SCSI/VirtIO), filesystem, network, and
+# framebuffer/VM display support.
+CONFIG_STAGING=n
+CONFIG_INFINIBAND=n
+CONFIG_MEDIA_SUPPORT=n
+CONFIG_SOUND=n
+CONFIG_IIO=n
+CONFIG_ISDN=n
+CONFIG_CAN=n
+CONFIG_HAMRADIO=n
+CONFIG_BT=n
+CONFIG_FIREWIRE=n
+CONFIG_PCCARD=n
+CONFIG_FPGA=n
+CONFIG_DRM_AMDGPU=n
+CONFIG_DRM_RADEON=n
+CONFIG_DRM_NOUVEAU=n
+CONFIG_DRM_XE=n

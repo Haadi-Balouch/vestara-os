@@ -53,7 +53,23 @@ cp -f "${BASE_CONFIG}" "${TREE}/.config"
             --disable GDB_SCRIPTS \
             --disable SYSTEM_REVOCATION_LIST \
             --set-str SYSTEM_TRUSTED_KEYS "" \
-            --set-str SYSTEM_REVOCATION_KEYS ""
+            --set-str SYSTEM_REVOCATION_KEYS "" \
+            --disable STAGING \
+            --disable INFINIBAND \
+            --disable MEDIA_SUPPORT \
+            --disable SOUND \
+            --disable IIO \
+            --disable ISDN \
+            --disable CAN \
+            --disable HAMRADIO \
+            --disable BT \
+            --disable FIREWIRE \
+            --disable PCCARD \
+            --disable FPGA \
+            --disable DRM_AMDGPU \
+            --disable DRM_RADEON \
+            --disable DRM_NOUVEAU \
+            --disable DRM_XE
     fi
     make olddefconfig
 )
