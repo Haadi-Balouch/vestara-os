@@ -302,7 +302,7 @@ class TestCaseCustodyVerifyAndManifest(unittest.TestCase):
                 chain = CustodyChain(conn)
                 c_res = chain.verify_chain()
                 self.assertTrue(c_res.valid)
-                self.assertEqual(c_res.entries_checked, 4)
+                self.assertEqual(c_res.entries_checked, 5)
                 self.assertEqual(c_res.checkpoints_checked, 4)
 
             # Export signed manifest and verify offline
