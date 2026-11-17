@@ -17,6 +17,7 @@
 #include <scsi/sg.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/ioctl.h>
 #include <sys/mman.h>
@@ -168,13 +169,27 @@ int main(int argc, char **argv)
 		       argv[1], errno, strerror(errno));
 	}
 
-	/* 11. Attempt O_DIRECT | O_RDWR open */
+	/* 11. Attempt O_DIRECT aligned write (must fail at open() or pwrite() via bio_check_ro) */
 	errno = 0;
 	rw_fd = open(argv[1], O_RDWR | O_DIRECT);
 	if (rw_fd >= 0) {
-		fprintf(stderr, "FAIL: open(O_RDWR | O_DIRECT) succeeded on %s!\n", argv[1]);
+		void *aligned_buf = NULL;
+		if (posix_memalign(&aligned_buf, 4096, 4096) != 0) {
+			perror("posix_memalign");
+			close(rw_fd);
+			return 2;
+		}
+		memset(aligned_buf, 0x55, 4096);
+		errno = 0;
+		if (pwrite(rw_fd, aligned_buf, 4096, 0) >= 0) {
+			fprintf(stderr, "FAIL: O_DIRECT pwrite(4096) succeeded on %s!\n", argv[1]);
+			failures++;
+		} else {
+			printf("PASS: O_DIRECT pwrite(4096) rejected on %s (errno=%d: %s)\n",
+			       argv[1], errno, strerror(errno));
+		}
+		free(aligned_buf);
 		close(rw_fd);
-		failures++;
 	} else {
 		printf("PASS: open(O_RDWR | O_DIRECT) rejected on %s (errno=%d: %s)\n",
 		       argv[1], errno, strerror(errno));
