@@ -13,6 +13,7 @@ from vestara.case.db import CaseWorkspace
 from vestara.common.ed25519 import TrustedKeyStore
 from vestara.correlation.engine import CorrelationEngine
 from vestara.dashboard.server import create_dashboard_server
+from vestara.diagnostics.doctor import run_system_diagnostics
 from vestara.evidence.custody import CustodyChain
 from vestara.evidence.manifest import export_signed_manifest, verify_signed_manifest
 from vestara.evidence.protection import (
@@ -211,6 +212,22 @@ def build_parser() -> argparse.ArgumentParser:
     dash_p.add_argument("case_dir", help="Path to the case directory")
     dash_p.add_argument("--port", type=int, default=8484, help="Local port (default: 8484)")
 
+    # ---- vestara doctor -----------------------------------------------------
+    doc_p = sub.add_parser(
+        "doctor",
+        help="Run non-destructive system and security posture diagnostics",
+    )
+    doc_p.add_argument(
+        "--sysfs-root",
+        default="/sys",
+        help="Sysfs mount point (default: /sys)",
+    )
+    doc_p.add_argument(
+        "--proc-root",
+        default="/proc",
+        help="Procfs mount point (default: /proc)",
+    )
+
     return parser
 
 
@@ -401,6 +418,14 @@ def main(argv: list[str] | None = None) -> int:
                 pass
             finally:
                 srv.server_close()
+            return 0
+
+        if args.command == "doctor":
+            diag = run_system_diagnostics(
+                sysfs_root=Path(args.sysfs_root),
+                proc_root=Path(args.proc_root),
+            )
+            _print_json(diag.to_dict())
             return 0
 
     except EvidenceProtectionError as exc:
