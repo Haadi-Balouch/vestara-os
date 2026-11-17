@@ -28,5 +28,5 @@ lb config noauto \
     --security true \
     --updates true \
     --apt-recommends false \
-    --bootappend-live "boot=live components hostname=vestara username=investigator noautologin noswap ro" \
+    --bootappend-live "boot=live components hostname=vestara username=investigator noautologin noswap ro module.sig_enforce=1 lockdown=integrity" \
     "${@}"
