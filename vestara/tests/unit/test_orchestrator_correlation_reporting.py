@@ -5,12 +5,15 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import os
 from pathlib import Path
 import shutil
 import tempfile
 import threading
 import unittest
 from urllib.request import urlopen
+
+os.environ.setdefault("VESTARA_ALLOW_TEST_CRYPTO", "1")
 
 from vestara.case.db import CaseWorkspace
 from vestara.correlation.engine import CorrelationEngine
@@ -35,8 +38,15 @@ populate_synthetic_root = _SYNTH_MOD.populate_synthetic_root
 class TestOrchestratorCorrelationReporting(unittest.TestCase):
     def setUp(self) -> None:
         self.tmp_dir = Path(tempfile.mkdtemp(prefix="vestara-test-m345-"))
+        self.keystore_dir = self.tmp_dir / "isolated-keystore"
+        self._prev_ks = os.environ.get("VESTARA_KEY_STORE")
+        os.environ["VESTARA_KEY_STORE"] = str(self.keystore_dir)
 
     def tearDown(self) -> None:
+        if self._prev_ks is None:
+            os.environ.pop("VESTARA_KEY_STORE", None)
+        else:
+            os.environ["VESTARA_KEY_STORE"] = self._prev_ks
         shutil.rmtree(self.tmp_dir, ignore_errors=True)
 
     def test_collector_architectural_separation_and_path_traversal(self) -> None:

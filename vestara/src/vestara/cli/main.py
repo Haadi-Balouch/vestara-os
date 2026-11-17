@@ -10,6 +10,7 @@ import sys
 
 from vestara import __version__
 from vestara.case.db import CaseWorkspace
+from vestara.common.ed25519 import TrustedKeyStore
 from vestara.correlation.engine import CorrelationEngine
 from vestara.dashboard.server import create_dashboard_server
 from vestara.evidence.custody import CustodyChain
@@ -119,6 +120,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="Verify hash links and Ed25519 checkpoints of a case's custody journal",
     )
     cust_ver.add_argument("case_dir", help="Path to the case directory")
+    cust_ver.add_argument(
+        "--trusted-pubkey",
+        default=None,
+        help="Optional path to a trusted .ed25519.pub file or 64-char hex public key",
+    )
 
     # ---- vestara manifest ---------------------------------------------------
     man_p = sub.add_parser("manifest", help="Signed case export manifests")
@@ -136,6 +142,24 @@ def build_parser() -> argparse.ArgumentParser:
         help="Verify a signed JSON manifest offline",
     )
     man_ver.add_argument("manifest_path", help="Path to the manifest JSON file")
+    man_ver.add_argument(
+        "--trusted-pubkey",
+        default=None,
+        help="Optional path to a trusted .ed25519.pub file or 64-char hex public key",
+    )
+
+    # ---- vestara trust ------------------------------------------------------
+    tr_p = sub.add_parser("trust", help="Manage trusted Ed25519 signer public keys")
+    tr_sub = tr_p.add_subparsers(dest="tr_cmd", required=True)
+
+    tr_add = tr_sub.add_parser("add", help="Register a trusted public key (.pub file or hex)")
+    tr_add.add_argument("pubkey", help="Path to .ed25519.pub file or 64-char hex public key")
+    tr_add.add_argument("--label", default="", help="Optional examiner or key label")
+
+    tr_Sub_list = tr_sub.add_parser("list", help="List registered trusted keys")  # noqa: F841
+
+    tr_rev = tr_sub.add_parser("revoke", help="Revoke a key in the trusted key store")
+    tr_rev.add_argument("key_id", help="16-char key ID or fingerprint prefix to revoke")
 
     # ---- vestara playbook ---------------------------------------------------
     pb_p = sub.add_parser("playbook", help="Execute offline or live-SSH investigation playbooks")
@@ -274,7 +298,7 @@ def main(argv: list[str] | None = None) -> int:
             if args.cust_cmd == "verify":
                 ws = CaseWorkspace(args.case_dir)
                 with ws.connect() as conn:
-                    res = CustodyChain(conn).verify_chain()
+                    res = CustodyChain(conn).verify_chain(trusted_pubkey=args.trusted_pubkey)
                 _print_json(res.to_dict())
                 return 0 if res.valid else 4
 
@@ -291,9 +315,25 @@ def main(argv: list[str] | None = None) -> int:
                 )
                 return 0
             if args.man_cmd == "verify":
-                res = verify_signed_manifest(args.manifest_path)
+                res = verify_signed_manifest(
+                    args.manifest_path, trusted_pubkey=args.trusted_pubkey
+                )
                 _print_json(res.to_dict())
                 return 0 if res.valid else 5
+
+        if args.command == "trust":
+            store = TrustedKeyStore()
+            if args.tr_cmd == "add":
+                entry = store.add_key(args.pubkey, label=args.label)
+                _print_json(entry)
+                return 0
+            if args.tr_cmd == "list":
+                _print_json({"keys": store.list_keys()})
+                return 0
+            if args.tr_cmd == "revoke":
+                entry = store.revoke_key(args.key_id)
+                _print_json(entry)
+                return 0
 
         if args.command == "playbook":
             ws = CaseWorkspace(args.case_dir)

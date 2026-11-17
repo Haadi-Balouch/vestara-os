@@ -9,11 +9,22 @@ from pathlib import Path
 import sqlite3
 from typing import Any, Iterator
 
-from vestara.common.ed25519 import SigningKeyPair
+from vestara.common.ed25519 import (
+    SigningKeyPair,
+    compute_public_key_fingerprint,
+    get_default_key_store_dir,
+)
 from vestara.common.time import utc_now_iso
+
+CURRENT_SCHEMA_VERSION = 2
 
 SCHEMA_SQL = """
 PRAGMA foreign_keys = ON;
+
+CREATE TABLE IF NOT EXISTS schema_migrations (
+    version     INTEGER PRIMARY KEY,
+    applied_at  TEXT NOT NULL
+);
 
 CREATE TABLE IF NOT EXISTS case_metadata (
     case_id         TEXT PRIMARY KEY,
@@ -26,18 +37,23 @@ CREATE TABLE IF NOT EXISTS case_metadata (
 );
 
 CREATE TABLE IF NOT EXISTS evidence_items (
-    evidence_id         TEXT PRIMARY KEY,
-    label               TEXT NOT NULL,
-    source_path         TEXT NOT NULL,
-    image_path          TEXT NOT NULL,
-    size_bytes          INTEGER NOT NULL,
-    sha256              TEXT NOT NULL,
-    blake2b             TEXT NOT NULL,
-    acquisition_mode    TEXT NOT NULL CHECK (acquisition_mode IN ('offline', 'live')),
-    protection_state    TEXT NOT NULL,
-    acquired_at         TEXT NOT NULL,
-    verified_at         TEXT,
-    verification_status TEXT NOT NULL DEFAULT 'UNVERIFIED'
+    evidence_id          TEXT PRIMARY KEY,
+    label                TEXT NOT NULL,
+    source_path          TEXT NOT NULL,
+    image_path           TEXT NOT NULL,
+    size_bytes           INTEGER NOT NULL,
+    sha256               TEXT NOT NULL,
+    blake2b              TEXT NOT NULL,
+    acquisition_mode     TEXT NOT NULL CHECK (acquisition_mode IN ('offline', 'live')),
+    protection_state     TEXT NOT NULL,
+    acquired_at          TEXT NOT NULL,
+    started_at           TEXT,
+    completed_at         TEXT,
+    acquisition_tool     TEXT NOT NULL DEFAULT 'vestara-raw-streamer',
+    kernel_release       TEXT NOT NULL DEFAULT '',
+    source_metadata_json TEXT NOT NULL DEFAULT '{}',
+    verified_at          TEXT,
+    verification_status  TEXT NOT NULL DEFAULT 'UNVERIFIED'
 );
 
 CREATE TABLE IF NOT EXISTS custody_journal (
@@ -105,6 +121,33 @@ CREATE TABLE IF NOT EXISTS correlation_findings (
 """
 
 
+def _ensure_migrations(conn: sqlite3.Connection) -> None:
+    """Apply non-destructive schema migrations for v0.1.0 databases."""
+    conn.execute(
+        "CREATE TABLE IF NOT EXISTS schema_migrations (version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL)"
+    )
+    cols = {
+        row[1]
+        for row in conn.execute("PRAGMA table_info(evidence_items)").fetchall()
+    }
+    if cols and "started_at" not in cols:
+        conn.execute("ALTER TABLE evidence_items ADD COLUMN started_at TEXT")
+        conn.execute("ALTER TABLE evidence_items ADD COLUMN completed_at TEXT")
+        conn.execute(
+            "ALTER TABLE evidence_items ADD COLUMN acquisition_tool TEXT NOT NULL DEFAULT 'vestara-raw-streamer'"
+        )
+        conn.execute(
+            "ALTER TABLE evidence_items ADD COLUMN kernel_release TEXT NOT NULL DEFAULT ''"
+        )
+        conn.execute(
+            "ALTER TABLE evidence_items ADD COLUMN source_metadata_json TEXT NOT NULL DEFAULT '{}'"
+        )
+    conn.execute(
+        "INSERT OR IGNORE INTO schema_migrations (version, applied_at) VALUES (?, ?)",
+        (CURRENT_SCHEMA_VERSION, utc_now_iso()),
+    )
+
+
 @dataclass(frozen=True)
 class CaseMetadata:
     case_id: str
@@ -115,6 +158,10 @@ class CaseMetadata:
     key_id: str
     public_key_hex: str
 
+    @property
+    def signing_key_fingerprint(self) -> str:
+        return compute_public_key_fingerprint(self.public_key_hex)
+
     def to_dict(self) -> dict[str, Any]:
         return {
             "case_id": self.case_id,
@@ -124,6 +171,7 @@ class CaseMetadata:
             "created_at": self.created_at,
             "key_id": self.key_id,
             "public_key_hex": self.public_key_hex,
+            "signing_key_fingerprint": self.signing_key_fingerprint,
         }
 
 
@@ -141,6 +189,10 @@ class EvidenceRecord:
     acquired_at: str
     verified_at: str | None
     verification_status: str
+    started_at: str | None = None
+    completed_at: str | None = None
+    acquisition_tool: str = "vestara-raw-streamer"
+    kernel_release: str = ""
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -154,21 +206,46 @@ class EvidenceRecord:
             "acquisition_mode": self.acquisition_mode,
             "protection_state": self.protection_state,
             "acquired_at": self.acquired_at,
+            "started_at": self.started_at or self.acquired_at,
+            "completed_at": self.completed_at or self.acquired_at,
+            "acquisition_tool": self.acquisition_tool,
+            "kernel_release": self.kernel_release,
             "verified_at": self.verified_at,
             "verification_status": self.verification_status,
         }
 
 
 class CaseWorkspace:
-    """Manages an on-disk case directory (`case.sqlite`, `keys/`, `evidence/`, `exports/`)."""
+    """Manages an on-disk case directory (`case.sqlite`, `keys/`, `evidence/`, `exports/`).
 
-    def __init__(self, root_dir: Path | str) -> None:
+    Private signing keys are stored outside `root_dir` in `private_key_store_dir` (F4).
+    Only public keys (`.ed25519.pub`) are stored inside `<root_dir>/keys/`.
+    """
+
+    def __init__(
+        self,
+        root_dir: Path | str,
+        key_store_dir: Path | str | None = None,
+    ) -> None:
         self.root_dir = Path(root_dir).resolve()
         self.db_path = self.root_dir / "case.sqlite"
         self.keys_dir = self.root_dir / "keys"
         self.evidence_dir = self.root_dir / "evidence"
         self.artifacts_dir = self.root_dir / "artifacts"
         self.exports_dir = self.root_dir / "exports"
+        self.private_key_store_dir = (
+            Path(key_store_dir).resolve()
+            if key_store_dir is not None
+            else get_default_key_store_dir()
+        )
+        if (
+            self.private_key_store_dir == self.root_dir
+            or self.root_dir in self.private_key_store_dir.parents
+        ):
+            raise ValueError(
+                f"Security violation (F4): private key store ({self.private_key_store_dir}) "
+                f"must not reside inside the case workspace ({self.root_dir})."
+            )
 
     @contextmanager
     def connect(self) -> Iterator[sqlite3.Connection]:
@@ -176,6 +253,7 @@ class CaseWorkspace:
         conn.row_factory = sqlite3.Row
         conn.execute("PRAGMA foreign_keys = ON;")
         try:
+            _ensure_migrations(conn)
             yield conn
             conn.commit()
         except Exception:
@@ -193,11 +271,12 @@ class CaseWorkspace:
         title: str = "",
         description: str = "",
         keypair: SigningKeyPair | None = None,
+        key_store_dir: Path | str | None = None,
     ) -> tuple[CaseWorkspace, SigningKeyPair]:
-        """Create a new case directory, SQLite database, Ed25519 keypair, and initial custody entry."""
+        """Create a new case directory, SQLite DB, isolated Ed25519 keypair, and initial custody entry."""
         from vestara.evidence.custody import CustodyChain
 
-        ws = cls(root_dir)
+        ws = cls(root_dir, key_store_dir=key_store_dir)
         if ws.db_path.exists():
             raise FileExistsError(f"Case database already exists at {ws.db_path}")
 
@@ -208,7 +287,8 @@ class CaseWorkspace:
         ws.exports_dir.mkdir(parents=True, exist_ok=True)
 
         kp = keypair or SigningKeyPair.generate()
-        kp.save_keypair_files(ws.keys_dir)
+        kp.save_private_key_file(ws.private_key_store_dir)
+        kp.save_public_key_file(ws.keys_dir)
         created_at = utc_now_iso()
         effective_title = title.strip() or f"Investigation {case_id}"
 
@@ -240,6 +320,7 @@ class CaseWorkspace:
                     "title": effective_title,
                     "key_id": kp.key_id,
                     "public_key_hex": kp.public_key_hex,
+                    "signing_key_fingerprint": kp.fingerprint_sha256,
                 },
                 timestamp=created_at,
             )
@@ -266,10 +347,18 @@ class CaseWorkspace:
 
     def load_signing_keypair(self) -> SigningKeyPair:
         meta = self.load_metadata()
-        priv_path = self.keys_dir / f"{meta.key_id}.ed25519.key"
-        if not priv_path.exists():
-            raise FileNotFoundError(f"Private signing key not found: {priv_path}")
-        return SigningKeyPair.load_private_key_file(priv_path)
+        isolated_priv = self.private_key_store_dir / f"{meta.key_id}.ed25519.key"
+        legacy_priv = self.keys_dir / f"{meta.key_id}.ed25519.key"
+        if legacy_priv.exists():
+            raise PermissionError(
+                f"Security violation (F4): legacy in-workspace private key detected at {legacy_priv}. "
+                f"Move it to the isolated key store ({self.private_key_store_dir}) before signing."
+            )
+        if not isolated_priv.exists():
+            raise FileNotFoundError(
+                f"Private signing key not found in isolated key store: {isolated_priv}"
+            )
+        return SigningKeyPair.load_private_key_file(isolated_priv)
 
     def list_evidence(self) -> list[EvidenceRecord]:
         with self.connect() as conn:
@@ -290,6 +379,7 @@ class CaseWorkspace:
 
     @staticmethod
     def _row_to_evidence(row: sqlite3.Row) -> EvidenceRecord:
+        keys = row.keys()
         return EvidenceRecord(
             evidence_id=row["evidence_id"],
             label=row["label"],
@@ -303,4 +393,16 @@ class CaseWorkspace:
             acquired_at=row["acquired_at"],
             verified_at=row["verified_at"],
             verification_status=row["verification_status"],
+            started_at=row["started_at"] if "started_at" in keys else None,
+            completed_at=row["completed_at"] if "completed_at" in keys else None,
+            acquisition_tool=(
+                row["acquisition_tool"]
+                if "acquisition_tool" in keys and row["acquisition_tool"]
+                else "vestara-raw-streamer"
+            ),
+            kernel_release=(
+                row["kernel_release"]
+                if "kernel_release" in keys and row["kernel_release"]
+                else ""
+            ),
         )

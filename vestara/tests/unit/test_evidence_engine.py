@@ -6,9 +6,13 @@ from __future__ import annotations
 from contextlib import redirect_stderr, redirect_stdout
 import io
 import json
+import os
 from pathlib import Path
+import shutil
 import tempfile
 import unittest
+
+os.environ.setdefault("VESTARA_ALLOW_TEST_CRYPTO", "1")
 
 from vestara.case.db import CaseWorkspace
 from vestara.cli.main import main
@@ -237,6 +241,18 @@ class TestDeviceProtection(unittest.TestCase):
 
 
 class TestCaseCustodyVerifyAndManifest(unittest.TestCase):
+    def setUp(self) -> None:
+        self._keystore_tmp = tempfile.mkdtemp(prefix="vestara-keystore-")
+        self._prev_keystore = os.environ.get("VESTARA_KEY_STORE")
+        os.environ["VESTARA_KEY_STORE"] = self._keystore_tmp
+
+    def tearDown(self) -> None:
+        if self._prev_keystore is None:
+            os.environ.pop("VESTARA_KEY_STORE", None)
+        else:
+            os.environ["VESTARA_KEY_STORE"] = self._prev_keystore
+        shutil.rmtree(self._keystore_tmp, ignore_errors=True)
+
     def test_end_to_end_acquisition_tamper_detection_and_manifest(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

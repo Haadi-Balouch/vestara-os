@@ -15,7 +15,7 @@ help: ## Show this help
 		awk 'BEGIN {FS = ":.*?## "}; {printf "  %-16s %s\n", $$1, $$2}'
 
 test: ## Run the Python unit tests
-	cd vestara && PYTHONPATH=src $(PYTHON) -m unittest discover -s tests/unit -p "test_*.py" -v
+	cd vestara && VESTARA_ALLOW_TEST_CRYPTO=1 PYTHONPATH=src $(PYTHON) -m unittest discover -s tests/unit -p "test_*.py" -v
 
 kernel-fetch: ## Fetch, verify and extract the pinned Debian 6.12 kernel source
 	bash kernel/scripts/fetch-source.sh

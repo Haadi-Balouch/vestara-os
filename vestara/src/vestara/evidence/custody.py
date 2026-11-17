@@ -1,18 +1,32 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Hash-linked chain-of-custody journal with Ed25519 signed checkpoints."""
+"""Hash-linked chain-of-custody journal with Ed25519 signed checkpoints (F5 hardened)."""
 
 from __future__ import annotations
 
 from dataclasses import dataclass
 import json
+from pathlib import Path
 import sqlite3
 from typing import Any
 
-from vestara.common.ed25519 import SigningKeyPair, sign_bytes, verify_signature
+from vestara.common.ed25519 import (
+    SigningKeyPair,
+    TrustedKeyStore,
+    compute_public_key_fingerprint,
+    sign_bytes,
+    verify_signature,
+)
 from vestara.common.hashing import canonical_json_bytes, canonical_json_sha256
 from vestara.common.time import utc_now_iso
 
 GENESIS_PREV_HASH = "0" * 64
+
+# Explicit F5 verification states:
+STATUS_VALID_AND_TRUSTED = "VALID_AND_TRUSTED"
+STATUS_VALID_UNTRUSTED_KEY = "VALID_UNTRUSTED_KEY"
+STATUS_MODIFIED_CUSTODY_CHAIN = "MODIFIED_CUSTODY_CHAIN"
+STATUS_UNCHECKPOINTED_TAIL = "UNCHECKPOINTED_TAIL"
+STATUS_MISSING_OR_INVALID_CHECKPOINT = "MISSING_OR_INVALID_CHECKPOINT"
 
 
 @dataclass(frozen=True)
@@ -64,17 +78,25 @@ class CustodyCheckpoint:
 @dataclass(frozen=True)
 class CustodyVerificationResult:
     valid: bool
+    status: str
+    trusted_signer: bool
     entries_checked: int
     checkpoints_checked: int
+    uncheckpointed_tail_count: int
     head_hash: str | None
+    signing_key_fingerprint: str | None
     errors: list[str]
 
     def to_dict(self) -> dict[str, Any]:
         return {
             "valid": self.valid,
+            "status": self.status,
+            "trusted_signer": self.trusted_signer,
             "entries_checked": self.entries_checked,
             "checkpoints_checked": self.checkpoints_checked,
+            "uncheckpointed_tail_count": self.uncheckpointed_tail_count,
             "head_hash": self.head_hash,
+            "signing_key_fingerprint": self.signing_key_fingerprint,
             "errors": self.errors,
         }
 
@@ -276,49 +298,75 @@ class CustodyChain:
             for r in rows
         ]
 
-    def verify_chain(self) -> CustodyVerificationResult:
-        errors: list[str] = []
+    def verify_chain(
+        self,
+        trusted_pubkey: str | Path | None = None,
+        trust_store: TrustedKeyStore | None = None,
+    ) -> CustodyVerificationResult:
+        chain_errors: list[str] = []
+        checkpoint_errors: list[str] = []
+
         case_row = self.conn.execute(
             "SELECT case_id, key_id, public_key_hex FROM case_metadata LIMIT 1"
         ).fetchone()
         if case_row is None:
             return CustodyVerificationResult(
                 valid=False,
+                status=STATUS_MODIFIED_CUSTODY_CHAIN,
+                trusted_signer=False,
                 entries_checked=0,
                 checkpoints_checked=0,
+                uncheckpointed_tail_count=0,
                 head_hash=None,
+                signing_key_fingerprint=None,
                 errors=["Missing case_metadata row"],
             )
         case_id = str(case_row["case_id"])
         expected_key_id = str(case_row["key_id"])
         expected_pub = str(case_row["public_key_hex"])
+        try:
+            key_fp = compute_public_key_fingerprint(expected_pub)
+        except ValueError:
+            key_fp = None
 
         rows = self.conn.execute(
             "SELECT * FROM custody_journal ORDER BY seq ASC"
         ).fetchall()
         if not rows:
-            errors.append("Custody journal is empty")
+            return CustodyVerificationResult(
+                valid=False,
+                status=STATUS_MODIFIED_CUSTODY_CHAIN,
+                trusted_signer=False,
+                entries_checked=0,
+                checkpoints_checked=0,
+                uncheckpointed_tail_count=0,
+                head_hash=None,
+                signing_key_fingerprint=key_fp,
+                errors=["Custody journal is empty"],
+            )
 
         expected_seq = 1
         expected_prev = GENESIS_PREV_HASH
         seq_to_hash: dict[int, str] = {}
         head_hash: str | None = None
+        max_seq = 0
 
         for r in rows:
             seq = int(r["seq"])
+            max_seq = max(max_seq, seq)
             if seq != expected_seq:
-                errors.append(
+                chain_errors.append(
                     f"Sequence gap or out-of-order entry: expected seq {expected_seq}, found {seq}"
                 )
             prev_hash = str(r["prev_hash"])
             if prev_hash != expected_prev:
-                errors.append(
+                chain_errors.append(
                     f"Broken hash link at seq {seq}: prev_hash={prev_hash} != expected {expected_prev}"
                 )
             try:
                 details = json.loads(r["details_json"])
             except json.JSONDecodeError as exc:
-                errors.append(f"Corrupt details_json at seq {seq}: {exc}")
+                chain_errors.append(f"Corrupt details_json at seq {seq}: {exc}")
                 details = {}
 
             recomputed = compute_entry_hash(
@@ -332,7 +380,7 @@ class CustodyChain:
             )
             stored_hash = str(r["entry_hash"])
             if recomputed != stored_hash:
-                errors.append(
+                chain_errors.append(
                     f"Tampered entry at seq {seq}: recomputed hash {recomputed} != stored {stored_hash}"
                 )
             seq_to_hash[seq] = stored_hash
@@ -341,18 +389,23 @@ class CustodyChain:
             head_hash = stored_hash
 
         checkpoints = self.list_checkpoints()
+        if not checkpoints:
+            checkpoint_errors.append("No signed custody checkpoints present in case")
+
+        max_cp_seq = 0
         for cp in checkpoints:
+            max_cp_seq = max(max_cp_seq, cp.up_to_seq)
             if cp.key_id != expected_key_id or cp.public_key_hex != expected_pub:
-                errors.append(
+                checkpoint_errors.append(
                     f"Checkpoint {cp.checkpoint_id} uses unexpected key {cp.key_id}"
                 )
             journal_hash = seq_to_hash.get(cp.up_to_seq)
             if journal_hash is None:
-                errors.append(
+                checkpoint_errors.append(
                     f"Checkpoint {cp.checkpoint_id} references non-existent seq {cp.up_to_seq}"
                 )
             elif journal_hash != cp.entry_hash:
-                errors.append(
+                chain_errors.append(
                     f"Checkpoint {cp.checkpoint_id} entry_hash mismatch at seq {cp.up_to_seq}: "
                     f"{cp.entry_hash} != journal {journal_hash}"
                 )
@@ -364,14 +417,112 @@ class CustodyChain:
                 key_id=cp.key_id,
             )
             if not verify_signature(cp.public_key_hex, msg, cp.signature_hex):
-                errors.append(
+                checkpoint_errors.append(
                     f"Invalid Ed25519 signature on checkpoint {cp.checkpoint_id} (seq {cp.up_to_seq})"
                 )
 
+        # Evaluate F5 status priority:
+        # 1. Modified chain
+        if chain_errors:
+            return CustodyVerificationResult(
+                valid=False,
+                status=STATUS_MODIFIED_CUSTODY_CHAIN,
+                trusted_signer=False,
+                entries_checked=len(rows),
+                checkpoints_checked=len(checkpoints),
+                uncheckpointed_tail_count=max(0, max_seq - max_cp_seq),
+                head_hash=head_hash,
+                signing_key_fingerprint=key_fp,
+                errors=chain_errors + checkpoint_errors,
+            )
+
+        # 2. Missing or invalid checkpoint
+        if checkpoint_errors:
+            return CustodyVerificationResult(
+                valid=False,
+                status=STATUS_MISSING_OR_INVALID_CHECKPOINT,
+                trusted_signer=False,
+                entries_checked=len(rows),
+                checkpoints_checked=len(checkpoints),
+                uncheckpointed_tail_count=max(0, max_seq - max_cp_seq),
+                head_hash=head_hash,
+                signing_key_fingerprint=key_fp,
+                errors=checkpoint_errors,
+            )
+
+        # 3. Uncheckpointed tail (entries added after the last signed checkpoint)
+        uncheckpointed_tail = max(0, max_seq - max_cp_seq)
+        if uncheckpointed_tail > 0:
+            return CustodyVerificationResult(
+                valid=False,
+                status=STATUS_UNCHECKPOINTED_TAIL,
+                trusted_signer=False,
+                entries_checked=len(rows),
+                checkpoints_checked=len(checkpoints),
+                uncheckpointed_tail_count=uncheckpointed_tail,
+                head_hash=head_hash,
+                signing_key_fingerprint=key_fp,
+                errors=[
+                    f"Custody journal has {uncheckpointed_tail} uncheckpointed tail "
+                    f"entry/entries after last signed checkpoint (seq {max_cp_seq} < head seq {max_seq})"
+                ],
+            )
+
+        # 4. Evaluate signer key trust (F5)
+        store = trust_store or TrustedKeyStore()
+        trust_state, trust_err = store.evaluate_key_trust(
+            expected_pub, explicit_trusted_pubkey=trusted_pubkey
+        )
+        if trust_state == "REVOKED":
+            return CustodyVerificationResult(
+                valid=False,
+                status=STATUS_MISSING_OR_INVALID_CHECKPOINT,
+                trusted_signer=False,
+                entries_checked=len(rows),
+                checkpoints_checked=len(checkpoints),
+                uncheckpointed_tail_count=0,
+                head_hash=head_hash,
+                signing_key_fingerprint=key_fp,
+                errors=[trust_err or "Signing key is revoked"],
+            )
+
+        if trust_state == "TRUSTED":
+            return CustodyVerificationResult(
+                valid=True,
+                status=STATUS_VALID_AND_TRUSTED,
+                trusted_signer=True,
+                entries_checked=len(rows),
+                checkpoints_checked=len(checkpoints),
+                uncheckpointed_tail_count=0,
+                head_hash=head_hash,
+                signing_key_fingerprint=key_fp,
+                errors=[],
+            )
+
+        # Untrusted key: if the caller explicitly required a specific trusted pubkey
+        # and it did not match, `valid` is False; otherwise `valid` is True (self-consistent)
+        # while `status` is explicitly `VALID_UNTRUSTED_KEY` and `trusted_signer` is False.
+        if trusted_pubkey is not None and trust_err:
+            return CustodyVerificationResult(
+                valid=False,
+                status=STATUS_VALID_UNTRUSTED_KEY,
+                trusted_signer=False,
+                entries_checked=len(rows),
+                checkpoints_checked=len(checkpoints),
+                uncheckpointed_tail_count=0,
+                head_hash=head_hash,
+                signing_key_fingerprint=key_fp,
+                errors=[trust_err],
+            )
+
         return CustodyVerificationResult(
-            valid=len(errors) == 0,
+            valid=True,
+            status=STATUS_VALID_UNTRUSTED_KEY,
+            trusted_signer=False,
             entries_checked=len(rows),
             checkpoints_checked=len(checkpoints),
+            uncheckpointed_tail_count=0,
             head_hash=head_hash,
-            errors=errors,
+            signing_key_fingerprint=key_fp,
+            errors=[],
         )
