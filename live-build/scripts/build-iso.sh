@@ -1,14 +1,13 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: GPL-3.0-or-later
 #
-# Build the VESTARA OS live ISO inside the Debian 13 build VM.
+# Build the VESTARA OS v0.1.1 live ISO inside the Debian 13 build VM.
 # - Stages the `vestara` Python toolkit into config/includes.chroot/
 # - Copies any custom kernel .deb packages from kernel/out/ into
-#   config/packages.chroot/ (if present; otherwise builds the baseline ISO
-#   with the stock Debian 6.12 kernel).
-# - Runs `lb build` stages and ensures the custom kernel vmlinuz + initrd.img
-#   are staged into binary/live/ before bootloader generation.
-# - Moves the resulting ISO into out/ and writes its SHA-256 and manifest.
+#   config/packages.chroot/
+# - Updates chroot/ with the latest includes.chroot/ and custom kernel .deb,
+#   regenerates binary/live/filesystem.squashfs, stages vmlinuz + initrd.img
+#   into binary/live/, and produces out/vestara-os-0.1.1-custom-amd64.iso.
 
 set -euo pipefail
 
@@ -16,6 +15,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 LB_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
 REPO_ROOT="$(cd "${LB_DIR}/.." && pwd)"
 OUT_DIR="${REPO_ROOT}/out"
+RELEASE_VER="0.1.1"
 
 mkdir -p "${OUT_DIR}"
 
@@ -58,8 +58,20 @@ fi
 
 cd "${LB_DIR}"
 
-if [[ -f "binary/live/filesystem.squashfs" ]] && compgen -G "chroot/boot/vmlinuz-*" >/dev/null 2>&1; then
-    echo "==> Reusing existing chroot and binary/live/filesystem.squashfs"
+if [[ -d "chroot/usr" ]] && compgen -G "chroot/boot/vmlinuz-*" >/dev/null 2>&1; then
+    echo "==> Updating existing chroot with v${RELEASE_VER} vestara toolkit and custom kernel .deb"
+    sudo cp -a "${LB_DIR}/config/includes.chroot/." chroot/
+    if compgen -G "${LB_DIR}/config/packages.chroot/linux-image-*vestara*.deb" >/dev/null 2>&1; then
+        sudo cp -f "${LB_DIR}/config/packages.chroot/"linux-image-*vestara*.deb chroot/tmp/
+        sudo chroot chroot sh -c "dpkg -i /tmp/linux-image-*vestara*.deb && rm -f /tmp/linux-image-*vestara*.deb"
+        sudo chroot chroot sh -s < "${LB_DIR}/config/hooks/live/0050-vestara-forensic-policy.hook.chroot"
+    fi
+    sudo rm -rf binary .build/binary*
+    lb config
+    sudo lb binary_chroot
+    sudo lb binary_rootfs
+    sudo lb binary_manifest
+    sudo lb binary_package-lists
 else
     sudo lb clean --purge
     lb config
@@ -99,7 +111,7 @@ if [[ -z "${ISO_BUILT}" || ! -f "${ISO_BUILT}" ]]; then
     exit 1
 fi
 
-ISO_NAME="vestara-os-0.1.0-${ISO_TAG}-amd64.iso"
+ISO_NAME="vestara-os-${RELEASE_VER}-${ISO_TAG}-amd64.iso"
 mv -f "${ISO_BUILT}" "${OUT_DIR}/${ISO_NAME}"
 if [[ -f live-image-amd64.packages ]]; then
     cp -f live-image-amd64.packages "${OUT_DIR}/${ISO_NAME%.iso}.packages"

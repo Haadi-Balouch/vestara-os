@@ -1,13 +1,15 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: GPL-3.0-or-later
 #
-# Collect all CLO-2 Proof-of-OS-Customization artefacts into proof/v0.1/.
+# Collect all CLO-2 Proof-of-OS-Customization artefacts into proof/<tag>/
+# (defaults to proof/v0.1.1/; never overwrites the immutable proof/v0.1/ baseline).
 
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
-PROOF_DIR="${REPO_ROOT}/proof/v0.1"
+PROOF_TAG="${1:-v0.1.1}"
+PROOF_DIR="${REPO_ROOT}/proof/${PROOF_TAG}"
 
 mkdir -p "${PROOF_DIR}"
 
@@ -36,12 +38,12 @@ if compgen -G "${REPO_ROOT}/kernel/out/*.deb" >/dev/null 2>&1; then
     echo "    Recorded kernel .deb SHA-256 digests in ${PROOF_DIR}/kernel-debs.sha256"
 fi
 
-if compgen -G "${REPO_ROOT}/out/*.iso" >/dev/null 2>&1; then
+if compgen -G "${REPO_ROOT}/out/vestara-os-0.1.1-*.iso" >/dev/null 2>&1; then
     (
         cd "${REPO_ROOT}/out"
-        sha256sum *.iso > "${PROOF_DIR}/iso.sha256"
+        sha256sum vestara-os-0.1.1-*.iso > "${PROOF_DIR}/iso.sha256"
     )
-    for pkglist in "${REPO_ROOT}"/out/*.packages; do
+    for pkglist in "${REPO_ROOT}"/out/vestara-os-0.1.1-*.packages; do
         if [[ -f "${pkglist}" ]]; then
             cp -vf "${pkglist}" "${PROOF_DIR}/$(basename "${pkglist}")"
         fi
@@ -54,13 +56,13 @@ cat /proc/version > "${PROOF_DIR}/proc-version.txt" 2>/dev/null || true
 if [[ "$(uname -r)" == *-vestara* ]]; then
     echo "==> Capturing live kernel Evidence Device Protection test transcript"
     sudo bash "${REPO_ROOT}/kernel/tests/test-evidence-protection.sh" \
-        > "${PROOF_DIR}/kernel-test-output.txt" 2>&1 || true
+        > "${PROOF_DIR}/kernel-test-output.txt" 2>&1
 fi
 
-if dmesg 2>/dev/null | grep -i "VESTARA-EVIDENCE-PROTECT" > "${PROOF_DIR}/dmesg-vestara.txt"; then
+if dmesg 2>/dev/null | grep -i "VESTARA-EVIDENCE-PROTECT" | tail -n 40 > "${PROOF_DIR}/dmesg-vestara.txt"; then
     true
 else
-    sudo dmesg 2>/dev/null | grep -i "VESTARA-EVIDENCE-PROTECT" > "${PROOF_DIR}/dmesg-vestara.txt" || true
+    sudo dmesg 2>/dev/null | grep -i "VESTARA-EVIDENCE-PROTECT" | tail -n 40 > "${PROOF_DIR}/dmesg-vestara.txt" || true
 fi
 
 (
