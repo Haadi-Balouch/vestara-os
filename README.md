@@ -2,10 +2,10 @@
 
 **A Customized, Recompiled Debian 13 ("trixie") Live Linux Distribution for Digital Forensics and Incident Response (DFIR)**
 
-![Version](https://img.shields.io/badge/version-0.1.0-blue)
+![Version](https://img.shields.io/badge/version-0.1.1-blue)
 ![Base OS](https://img.shields.io/badge/base-Debian%2013%20(trixie)%20amd64-A81D33)
 ![Kernel](https://img.shields.io/badge/kernel-6.12.117--vestara-007ec6)
-![Tests](https://img.shields.io/badge/tests-19%2F19%20passing-brightgreen)
+![Tests](https://img.shields.io/badge/tests-26%2F26%20passing-brightgreen)
 ![License](https://img.shields.io/badge/license-GPL--2.0%20%2F%20GPL--3.0-orange)
 
 **VESTARA OS** is a purpose-built live forensic operating system developed for the university **Operating Systems Lab (CLO-2: *"Design and develop a customized, recompiled version of an open-source operating system"*)**. Rather than simply bundling existing forensic utilities onto a stock Linux kernel, VESTARA OS combines a **custom-patched Linux 6.12 LTS kernel** (`6.12.117-vestara`) that enforces irreversible block-layer read-only protection on designated evidence disks with an integrated **cryptographically verifiable DFIR engine** covering acquisition, chain-of-custody, mode-separated investigation playbooks, MITRE ATT&CK correlation, and offline-verifiable reporting.
@@ -64,19 +64,20 @@ flowchart TB
 
 ---
 
-## Verified Build & CLO-2 Proof Summary (`v0.1.0`)
+## Verified Build & CLO-2 Proof Summary (`v0.1.1` & `v0.1.0`)
 
-All proof-of-customization artefacts from compiling and testing `6.12.117-vestara` and building the Live ISO are preserved in [`proof/v0.1/`](proof/v0.1/README.md):
+All proof-of-customization artefacts from compiling and testing `6.12.117-vestara` and building the Live ISO are preserved in [`proof/v0.1.1/`](proof/v0.1.1/README.md) (hardened maintenance release) and [`proof/v0.1/`](proof/v0.1/README.md) (immutable `v0.1.0` baseline at commit `c7c2cbb`):
 
-| Deliverable | Verified Value / SHA-256 | Proof File |
+| Deliverable | Verified Value / SHA-256 (`v0.1.1`) | Proof File |
 | :--- | :--- | :--- |
-| **Booted Kernel Version** | `Linux vestara 6.12.117-vestara #1vestara1 SMP PREEMPT_DYNAMIC x86_64 GNU/Linux` | [`proof/v0.1/uname-a.txt`](proof/v0.1/uname-a.txt) |
-| **Kernel Source Package** | Debian `linux` `6.12.117-1` (`linux_6.12.117.orig.tar.xz`) | [`proof/v0.1/VERSION`](proof/v0.1/VERSION) |
-| **Kernel Patch** | `0001-block-evidence-device-protection.patch` (`45a1ae36452f...`) | [`proof/v0.1/0001-block-evidence-device-protection.patch`](proof/v0.1/0001-block-evidence-device-protection.patch) |
-| **Kernel Image `.deb`** | `linux-image-6.12.117-vestara_6.12.117-1vestara1_amd64.deb` (`eb1def7da69d...`) | [`proof/v0.1/kernel-debs.sha256`](proof/v0.1/kernel-debs.sha256) |
-| **Bootable Live ISO** | `vestara-os-0.1.0-custom-amd64.iso` (`2378d77482108723194ca5eda43cdea64fb10515ab11bee853b4302722c3a5bb`) | [`proof/v0.1/iso.sha256`](proof/v0.1/iso.sha256) |
-| **Root Bypass Test Suite** | `BLKROSET(0)`, `BLKDISCARD`, `BLKZEROOUT`, sysfs `0`, and `dd` rejected (`-EPERM`), image SHA-256 unchanged | [`proof/v0.1/kernel-test-output.txt`](proof/v0.1/kernel-test-output.txt), [`dmesg-vestara.txt`](proof/v0.1/dmesg-vestara.txt) |
-| **Sample DFIR Case Report** | Full offline + live correlated report (`CASE-2026-CLO2-DEMO`) with Ed25519-signed manifest | [`proof/v0.1/sample-case-report/report.html`](proof/v0.1/sample-case-report/report.html) |
+| **Booted Kernel Version** | `Linux vestara 6.12.117-vestara #1vestara1 SMP PREEMPT_DYNAMIC x86_64 GNU/Linux` | [`proof/v0.1.1/uname-a.txt`](proof/v0.1.1/uname-a.txt) |
+| **Kernel Source Package** | Debian `linux` `6.12.117-1` (`linux_6.12.117.orig.tar.xz`) | [`proof/v0.1.1/VERSION`](proof/v0.1.1/VERSION) |
+| **Kernel Patch (`F1`+`F2`)** | `0001-block-evidence-device-protection.patch` (`f5e260a627c0...`, 6 files) | [`proof/v0.1.1/0001-block-evidence-device-protection.patch`](proof/v0.1.1/0001-block-evidence-device-protection.patch) |
+| **Kernel Image `.deb`** | `linux-image-6.12.117-vestara_6.12.117-1vestara1_amd64.deb` (`f45ca3c22773...`) | [`proof/v0.1.1/kernel-debs.sha256`](proof/v0.1.1/kernel-debs.sha256) |
+| **Bootable Live ISO (`v0.1.1`)** | `vestara-os-0.1.1-custom-amd64.iso` (`3bb67b2b99ac4f687eee060c17724ad6f01bb64c99b61da749243d3499ec54a5`) | [`proof/v0.1.1/iso.sha256`](proof/v0.1.1/iso.sha256) |
+| **Bootable Live ISO (`v0.1.0`)** | `vestara-os-0.1.0-custom-amd64.iso` (`2378d77482108723194ca5eda43cdea64fb10515ab11bee853b4302722c3a5bb`) | [`proof/v0.1/iso.sha256`](proof/v0.1/iso.sha256) |
+| **Root Bypass & Passthrough Suite** | 28/28 whole-disk (`/dev/loop0`) & partition (`/dev/loop0p1`) checks (`BLKROSET(0)`, `BLKDISCARD`, `BLKSECDISCARD`, `BLKZEROOUT`, `BLKPG`, `SG_IO` `WRITE_10`/`FORMAT_UNIT`/`SYNCHRONIZE_CACHE`, `SCSI_IOCTL_SEND_COMMAND`, `O_DIRECT pwrite`, `mmap(PROT_WRITE)`, sysfs `0`, `dd`) rejected (`-EPERM`), image SHA-256 unchanged | [`proof/v0.1.1/kernel-test-output.txt`](proof/v0.1.1/kernel-test-output.txt), [`dmesg-vestara.txt`](proof/v0.1.1/dmesg-vestara.txt) |
+| **Sample DFIR Case Report** | Full offline + live correlated report (`CASE-2026-CLO2-DEMO`) with Ed25519-signed manifest | [`proof/v0.1.1/sample-case-report/report.html`](proof/v0.1.1/sample-case-report/report.html) |
 
 ---
 

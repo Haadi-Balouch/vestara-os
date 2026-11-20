@@ -6,6 +6,10 @@ All notable changes to **VESTARA OS** are documented in this file.
 
 ## [0.1.1] — 2026-11-17 (Security & Stabilization Release)
 
+- **Bootable Hybrid Live ISO (`vestara-os-0.1.1-custom-amd64.iso`):** SHA-256 `3bb67b2b99ac4f687eee060c17724ad6f01bb64c99b61da749243d3499ec54a5`
+- **Custom Kernel Image (`linux-image-6.12.117-vestara_6.12.117-1vestara1_amd64.deb`):** SHA-256 `f45ca3c227731c70a1abaa5437d69ab5d16afe6378c3373d3bc5a3c027d2eab1`
+- **Proof Bundle:** [`proof/v0.1.1/`](proof/v0.1.1/README.md) (while [`proof/v0.1/`](proof/v0.1/README.md) remains unchanged at `v0.1.0` commit `c7c2cbb`)
+
 ### Fixed & Hardened (`F1`–`F9`)
 - **F1 — Kernel Passthrough Protection (`block/ioctl.c`, `drivers/scsi/scsi_ioctl.c`, `drivers/nvme/host/ioctl.c`):**
   - Intercepted `SG_IO` and legacy `SCSI_IOCTL_SEND_COMMAND` / `HDIO_DRIVE_*` ioctls at both the block layer (`blkdev_ioctl`) and the SCSI queue layer (`scsi_fill_sghdr_rq`, `sg_scsi_ioctl` via `QUEUE_FLAG_VESTARA_PROTECTED`), blocking `SG_DXFER_TO_DEV` transfers and non-read-safe SCSI CDBs (`WRITE_6/10/12/16`, `FORMAT_UNIT`, `SYNCHRONIZE_CACHE`, `UNMAP`, `WRITE_SAME`, `ERASE`, `MODE_SELECT`) even for `CAP_SYS_RAWIO` / `CAP_SYS_ADMIN` while preserving read-safe inspection CDBs (`INQUIRY`, `READ_CAPACITY`, `READ_10`, `MODE_SENSE`, `REPORT_LUNS`).

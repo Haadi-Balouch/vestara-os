@@ -1,0 +1,40 @@
+[   57.890293] VESTARA-EVIDENCE-PROTECT: denied SG_IO CDB 0x35 on loop0 by pid=870 comm=ro_bypass_teste
+[   57.890299] VESTARA-EVIDENCE-PROTECT: denied raw passthrough ioctl 0x1 on loop0 by pid=870 comm=ro_bypass_teste
+[  337.828847] VESTARA-EVIDENCE-PROTECT: denied BLKROSET(0) on loop0 (disk loop0) by pid=950 comm=ro_bypass_teste
+[  337.829152] VESTARA-EVIDENCE-PROTECT: denied BLKDISCARD on loop0 by pid=950 comm=ro_bypass_teste
+[  337.829167] VESTARA-EVIDENCE-PROTECT: denied BLKSECDISCARD on loop0 by pid=950 comm=ro_bypass_teste
+[  337.829174] VESTARA-EVIDENCE-PROTECT: denied BLKZEROOUT on loop0 by pid=950 comm=ro_bypass_teste
+[  337.829180] VESTARA-EVIDENCE-PROTECT: denied BLKPG on loop0 by pid=950 comm=ro_bypass_teste
+[  337.829187] VESTARA-EVIDENCE-PROTECT: denied SG_IO write transfer (TO_DEV) on loop0 by pid=950 comm=ro_bypass_teste
+[  337.829194] VESTARA-EVIDENCE-PROTECT: denied SG_IO CDB 0x04 on loop0 by pid=950 comm=ro_bypass_teste
+[  337.829201] VESTARA-EVIDENCE-PROTECT: denied SG_IO CDB 0x35 on loop0 by pid=950 comm=ro_bypass_teste
+[  337.829208] VESTARA-EVIDENCE-PROTECT: denied raw passthrough ioctl 0x1 on loop0 by pid=950 comm=ro_bypass_teste
+[  337.891982] VESTARA-EVIDENCE-PROTECT: denied BLKROSET(0) on loop0p1 (disk loop0) by pid=954 comm=ro_bypass_teste
+[  337.892101] VESTARA-EVIDENCE-PROTECT: denied BLKDISCARD on loop0p1 by pid=954 comm=ro_bypass_teste
+[  337.892112] VESTARA-EVIDENCE-PROTECT: denied BLKSECDISCARD on loop0p1 by pid=954 comm=ro_bypass_teste
+[  337.892120] VESTARA-EVIDENCE-PROTECT: denied BLKZEROOUT on loop0p1 by pid=954 comm=ro_bypass_teste
+[  337.892126] VESTARA-EVIDENCE-PROTECT: denied BLKPG on loop0p1 by pid=954 comm=ro_bypass_teste
+[  337.892133] VESTARA-EVIDENCE-PROTECT: denied SG_IO write transfer (TO_DEV) on loop0p1 by pid=954 comm=ro_bypass_teste
+[  337.892141] VESTARA-EVIDENCE-PROTECT: denied SG_IO CDB 0x04 on loop0p1 by pid=954 comm=ro_bypass_teste
+[  337.892148] VESTARA-EVIDENCE-PROTECT: denied SG_IO CDB 0x35 on loop0p1 by pid=954 comm=ro_bypass_teste
+[  337.892155] VESTARA-EVIDENCE-PROTECT: denied raw passthrough ioctl 0x1 on loop0p1 by pid=954 comm=ro_bypass_teste
+[  337.947710] VESTARA-EVIDENCE-PROTECT: denied sysfs unlock attempt (val=0) on disk loop0 by pid=958 comm=sh
+[ 1074.924629] VESTARA-EVIDENCE-PROTECT: denied BLKROSET(0) on loop0 (disk loop0) by pid=17120 comm=ro_bypass_teste
+[ 1074.924854] VESTARA-EVIDENCE-PROTECT: denied BLKDISCARD on loop0 by pid=17120 comm=ro_bypass_teste
+[ 1074.924865] VESTARA-EVIDENCE-PROTECT: denied BLKSECDISCARD on loop0 by pid=17120 comm=ro_bypass_teste
+[ 1074.924870] VESTARA-EVIDENCE-PROTECT: denied BLKZEROOUT on loop0 by pid=17120 comm=ro_bypass_teste
+[ 1074.924965] VESTARA-EVIDENCE-PROTECT: denied BLKPG on loop0 by pid=17120 comm=ro_bypass_teste
+[ 1074.924974] VESTARA-EVIDENCE-PROTECT: denied SG_IO write transfer (TO_DEV) on loop0 by pid=17120 comm=ro_bypass_teste
+[ 1074.924978] VESTARA-EVIDENCE-PROTECT: denied SG_IO CDB 0x04 on loop0 by pid=17120 comm=ro_bypass_teste
+[ 1074.924983] VESTARA-EVIDENCE-PROTECT: denied SG_IO CDB 0x35 on loop0 by pid=17120 comm=ro_bypass_teste
+[ 1074.924988] VESTARA-EVIDENCE-PROTECT: denied raw passthrough ioctl 0x1 on loop0 by pid=17120 comm=ro_bypass_teste
+[ 1074.986948] VESTARA-EVIDENCE-PROTECT: denied BLKROSET(0) on loop0p1 (disk loop0) by pid=17124 comm=ro_bypass_teste
+[ 1074.987163] VESTARA-EVIDENCE-PROTECT: denied BLKDISCARD on loop0p1 by pid=17124 comm=ro_bypass_teste
+[ 1074.987175] VESTARA-EVIDENCE-PROTECT: denied BLKSECDISCARD on loop0p1 by pid=17124 comm=ro_bypass_teste
+[ 1074.987180] VESTARA-EVIDENCE-PROTECT: denied BLKZEROOUT on loop0p1 by pid=17124 comm=ro_bypass_teste
+[ 1074.987184] VESTARA-EVIDENCE-PROTECT: denied BLKPG on loop0p1 by pid=17124 comm=ro_bypass_teste
+[ 1074.987188] VESTARA-EVIDENCE-PROTECT: denied SG_IO write transfer (TO_DEV) on loop0p1 by pid=17124 comm=ro_bypass_teste
+[ 1074.987192] VESTARA-EVIDENCE-PROTECT: denied SG_IO CDB 0x04 on loop0p1 by pid=17124 comm=ro_bypass_teste
+[ 1074.987197] VESTARA-EVIDENCE-PROTECT: denied SG_IO CDB 0x35 on loop0p1 by pid=17124 comm=ro_bypass_teste
+[ 1074.987201] VESTARA-EVIDENCE-PROTECT: denied raw passthrough ioctl 0x1 on loop0p1 by pid=17124 comm=ro_bypass_teste
+[ 1075.059926] VESTARA-EVIDENCE-PROTECT: denied sysfs unlock attempt (val=0) on disk loop0 by pid=17128 comm=sh
