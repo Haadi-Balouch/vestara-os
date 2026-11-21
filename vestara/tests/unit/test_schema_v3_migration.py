@@ -45,6 +45,9 @@ from vestara.case.migration import (
     STATUS_TAMPER_DETECTED,
     STATUS_VERIFIED_DB_ONLY,
     STATUS_VERIFIED_OK,
+    SUMMARY_FAILED_TAMPER,
+    SUMMARY_PHYSICAL_WITH_CUSTODY,
+    SUMMARY_PHYSICAL_WITHOUT_CUSTODY,
     MigrationConflictError,
     MigrationCustodyError,
     MigrationSecurityError,
@@ -450,7 +453,8 @@ class TestSchemaV3Migration(unittest.TestCase):
         after = self._snapshot_db_structure(case_dir / "case.sqlite")
         self.assertIn("schema_migrations", after["tables"])
         self.assertIn("evidence_segments", after["tables"])
-        self.assertEqual(after["schema_versions"], [2, 3])
+        # Direct v1 -> v3 records only [3] (no synthetic version 2 row)
+        self.assertEqual(after["schema_versions"], [3])
         # Historical custody journal & checkpoints must remain untouched
         self.assertEqual(before["custody_journal"], after["custody_journal"])
         self.assertEqual(before["custody_checkpoints"], after["custody_checkpoints"])
@@ -1525,6 +1529,247 @@ class TestSchemaV3Migration(unittest.TestCase):
 
         # Verify zero leaked file descriptors in /proc/self/fd
         self.assertEqual(open_fd_count(), baseline_fds)
+
+    # ---- 18. Decision 1: Migration History Regression Tests -----------------
+
+    def test_18_migration_history_fresh_v3_direct_v1_and_genuine_v2(self) -> None:
+        # 18a. Fresh v3 database -> schema_migrations == [3]
+        fresh_dir = self.tmp_dir / "hist-fresh-v3"
+        ws_fresh, _ = CaseWorkspace.initialize(
+            root_dir=fresh_dir,
+            case_id="CASE-FRESH-V3",
+            examiner="Examiner Alice",
+            key_store_dir=self.keystore_dir,
+        )
+        fresh_snap = self._snapshot_db_structure(ws_fresh.db_path)
+        self.assertEqual(fresh_snap["schema_versions"], [3])
+
+        # 18b. Direct v1 -> v3 database -> schema_migrations == [3], audit preserves migrated_from_schema == 1
+        v1_dir, kp1, store1 = self._create_legacy_case("hist-direct-v1", schema_version=1)
+        self._add_legacy_raw_evidence(
+            v1_dir,
+            kp1,
+            schema_version=1,
+            evidence_id="EV-H-V1",
+            filename="EV-H-V1.raw",
+            payload=b"DIRECT-V1-HIST-" * 32,
+        )
+        rep_v1 = migrate_case_database_v3(
+            v1_dir, key_store_dir=self.keystore_dir, trust_store=store1
+        )
+        self.assertEqual(rep_v1.source_schema_version, 1)
+        self.assertEqual(rep_v1.target_schema_version, 3)
+        v1_snap = self._snapshot_db_structure(v1_dir / "case.sqlite")
+        self.assertEqual(v1_snap["schema_versions"], [3])
+        ws_v1 = CaseWorkspace(v1_dir, key_store_dir=self.keystore_dir)
+        audit_v1 = json.loads(ws_v1.get_evidence("EV-H-V1").e01_metadata_json)["migration_audit"]
+        self.assertEqual(audit_v1["migrated_from_schema"], 1)
+
+        # 18c. Genuine v2 -> v3 database -> schema_migrations == [2, 3] with exact original v2 timestamp preserved
+        v2_dir, kp2, store2 = self._create_legacy_case("hist-genuine-v2", schema_version=2)
+        historical_v2_ts = "2026-01-15T08:30:00Z"
+        conn_v2 = sqlite3.connect(v2_dir / "case.sqlite")
+        conn_v2.execute(
+            "UPDATE schema_migrations SET applied_at = ? WHERE version = 2",
+            (historical_v2_ts,),
+        )
+        conn_v2.commit()
+        conn_v2.close()
+
+        self._add_legacy_raw_evidence(
+            v2_dir,
+            kp2,
+            schema_version=2,
+            evidence_id="EV-H-V2",
+            filename="EV-H-V2.raw",
+            payload=b"GENUINE-V2-HIST-" * 32,
+            include_f7_started=True,
+        )
+        rep_v2 = migrate_case_database_v3(
+            v2_dir, key_store_dir=self.keystore_dir, trust_store=store2
+        )
+        self.assertEqual(rep_v2.source_schema_version, 2)
+        self.assertEqual(rep_v2.target_schema_version, 3)
+
+        conn_v2 = sqlite3.connect(v2_dir / "case.sqlite")
+        mig_rows = conn_v2.execute(
+            "SELECT version, applied_at FROM schema_migrations ORDER BY version ASC"
+        ).fetchall()
+        conn_v2.close()
+        self.assertEqual([r[0] for r in mig_rows], [2, 3])
+        self.assertEqual(mig_rows[0][1], historical_v2_ts)
+        self.assertNotEqual(mig_rows[1][1], historical_v2_ts)
+
+    # ---- 19. Decision 2: Verification Report & CLI Clarity ------------------
+
+    def test_19_verification_report_and_cli_clarity_custody_vs_db_only(self) -> None:
+        # 19a. Authenticated custody migrated item
+        case_auth, kp_a, store_a = self._create_legacy_case("clarity-auth", schema_version=2)
+        pub_a = case_auth / "keys" / f"{kp_a.key_id}.ed25519.pub"
+        self._add_legacy_raw_evidence(
+            case_auth,
+            kp_a,
+            schema_version=2,
+            evidence_id="EV-AUTH-01",
+            filename="EV-AUTH-01.raw",
+            payload=b"AUTH-CUSTODY-CLARITY-" * 64,
+            include_f7_started=True,
+        )
+        migrate_case_database_v3(case_auth, key_store_dir=self.keystore_dir, trust_store=store_a)
+
+        # CLI output must clearly state physical integrity verified WITH authenticated custody
+        buf_a = io.StringIO()
+        with redirect_stdout(buf_a):
+            rc_a = main(
+                ["evidence", "verify", str(case_auth), "EV-AUTH-01", "--trusted-pubkey", str(pub_a)]
+            )
+        self.assertEqual(rc_a, 0)
+        cli_a = json.loads(buf_a.getvalue())
+        self.assertTrue(cli_a["passed"])
+        self.assertEqual(cli_a["verification_status"], STATUS_VERIFIED_OK)
+        self.assertEqual(cli_a["provenance_source"], PROVENANCE_MIGRATED_CUSTODY_MATCHED)
+        self.assertTrue(cli_a["authenticated_custody"])
+        self.assertEqual(cli_a["verification_summary"], SUMMARY_PHYSICAL_WITH_CUSTODY)
+
+        # 19b. DB-only migrated item (untrusted key -> MIGRATED_RAW_DB_ONLY_UNVERIFIED)
+        case_db, kp_d, store_d = self._create_legacy_case(
+            "clarity-dbonly", schema_version=2, register_trusted_key=False
+        )
+        payload_d = b"DB-ONLY-CLARITY-" * 64
+        self._add_legacy_raw_evidence(
+            case_db,
+            kp_d,
+            schema_version=2,
+            evidence_id="EV-DB-01",
+            filename="EV-DB-01.raw",
+            payload=payload_d,
+            include_f7_started=True,
+        )
+        migrate_case_database_v3(case_db, key_store_dir=self.keystore_dir, trust_store=store_d)
+
+        # CLI output must clearly distinguish physical match WITHOUT authenticated custody
+        buf_d = io.StringIO()
+        with redirect_stdout(buf_d):
+            rc_d = main(["evidence", "verify", str(case_db), "EV-DB-01"])
+        self.assertEqual(rc_d, 0)
+        cli_d = json.loads(buf_d.getvalue())
+        self.assertTrue(cli_d["passed"])
+        self.assertEqual(cli_d["verification_status"], STATUS_VERIFIED_DB_ONLY)
+        self.assertEqual(cli_d["provenance_source"], PROVENANCE_MIGRATED_DB_ONLY)
+        self.assertFalse(cli_d["authenticated_custody"])
+        self.assertEqual(cli_d["verification_summary"], SUMMARY_PHYSICAL_WITHOUT_CUSTODY)
+
+        # Custody journal entry action must also record DB-only pass distinctly
+        ws_d = CaseWorkspace(case_db, key_store_dir=self.keystore_dir)
+        with ws_d.connect() as conn:
+            last_entry = CustodyChain(conn).list_entries()[-1]
+            self.assertEqual(last_entry.action, "EVIDENCE_VERIFY_DB_ONLY_PASS")
+            self.assertEqual(
+                last_entry.details["verification_summary"], SUMMARY_PHYSICAL_WITHOUT_CUSTODY
+            )
+            self.assertFalse(last_entry.details["authenticated_custody"])
+
+        # verify_migrated_raw_evidence() must report the exact same distinction
+        phys_d = verify_migrated_raw_evidence(
+            case_db, key_store_dir=self.keystore_dir, trust_store=store_d
+        )
+        self.assertEqual(phys_d[0].verification_summary, SUMMARY_PHYSICAL_WITHOUT_CUSTODY)
+        self.assertFalse(phys_d[0].authenticated_custody)
+
+        # 19c. Tampered file reports explicit tamper summary
+        tampered = bytearray(payload_d)
+        tampered[5] ^= 0xFF
+        (case_db / "evidence" / "EV-DB-01.raw").write_bytes(bytes(tampered))
+        rep_t = verify_evidence_image(ws_d, "EV-DB-01", actor="Examiner Alice")
+        self.assertFalse(rep_t.passed)
+        self.assertEqual(rep_t.verification_status, STATUS_TAMPER_DETECTED)
+        self.assertEqual(rep_t.verification_summary, SUMMARY_FAILED_TAMPER)
+
+    # ---- 20. Decision 3: WAL Rollback Usability & Journal-Mode Behavior -----
+
+    def test_20_wal_rollback_usability_and_journal_mode_behavior(self) -> None:
+        for pre_enable_wal in (False, True):
+            label = "wal-preenabled" if pre_enable_wal else "wal-from-delete"
+            case_dir, kp, store = self._create_legacy_case(label, schema_version=2)
+            self._add_legacy_raw_evidence(
+                case_dir,
+                kp,
+                schema_version=2,
+                evidence_id="EV-WAL-1",
+                filename="EV-WAL-1.raw",
+                payload=b"WAL-ROLLBACK-ITEM-1-" * 32,
+                include_f7_started=True,
+            )
+            self._add_legacy_raw_evidence(
+                case_dir,
+                kp,
+                schema_version=2,
+                evidence_id="EV-WAL-2",
+                filename="EV-WAL-2.raw",
+                payload=b"WAL-ROLLBACK-ITEM-2-" * 32,
+                include_f7_started=True,
+            )
+
+            db_path = case_dir / "case.sqlite"
+            if pre_enable_wal:
+                conn_pre = sqlite3.connect(db_path)
+                mode_pre = conn_pre.execute("PRAGMA journal_mode = WAL;").fetchone()[0]
+                conn_pre.close()
+                self.assertEqual(str(mode_pre).lower(), "wal")
+
+            before = self._snapshot_db_structure(db_path)
+
+            # Fail migration AFTER WAL mode is active, DDL ran, and 1st segment row was inserted
+            def fail_mid_wal_migration(conn: sqlite3.Connection, ev_id: str) -> None:
+                cur_mode = str(conn.execute("PRAGMA journal_mode;").fetchone()[0]).lower()
+                self.assertEqual(cur_mode, "wal")
+                if ev_id == "EV-WAL-2":
+                    raise RuntimeError("Simulated mid-migration failure under active WAL mode")
+
+            with self.assertRaises(RuntimeError):
+                migrate_case_database_v3(
+                    case_dir,
+                    key_store_dir=self.keystore_dir,
+                    trust_store=store,
+                    test_row_hook=fail_mid_wal_migration,
+                )
+
+            # 1. WAL mode persists on the SQLite header even after rollback (not byte-for-byte rollback from delete)
+            conn_chk = sqlite3.connect(db_path)
+            post_mode = str(conn_chk.execute("PRAGMA journal_mode;").fetchone()[0]).lower()
+            integrity = conn_chk.execute("PRAGMA integrity_check;").fetchone()[0]
+            ev_count = conn_chk.execute("SELECT COUNT(*) FROM evidence_items").fetchone()[0]
+            conn_chk.close()
+            self.assertEqual(post_mode, "wal")
+            self.assertEqual(integrity, "ok")
+            self.assertEqual(ev_count, 2)
+
+            # 2. Schema, data, and migration versions are 100% logically unchanged (no incomplete v3)
+            after_fail = self._snapshot_db_structure(db_path)
+            self.assertEqual(before, after_fail)
+            self.assertEqual(after_fail["schema_versions"], [2])
+            self.assertNotIn("evidence_segments", after_fail["tables"])
+
+            # 3. Database reopens cleanly through normal application paths
+            ws = CaseWorkspace(case_dir, key_store_dir=self.keystore_dir)
+            self.assertEqual(ws.get_schema_version(), 2)
+            with ws.connect(auto_migrate=False) as conn_app:
+                c_res = CustodyChain(conn_app).verify_chain(trust_store=store)
+                self.assertTrue(c_res.valid)
+                self.assertTrue(c_res.trusted_signer)
+                rows = conn_app.execute(
+                    "SELECT evidence_id FROM evidence_items ORDER BY evidence_id"
+                ).fetchall()
+                self.assertEqual([r[0] for r in rows], ["EV-WAL-1", "EV-WAL-2"])
+
+            # 4. Subsequent normal application reopen triggers clean migration to [2, 3]
+            rec1 = ws.get_evidence("EV-WAL-1")
+            self.assertEqual(rec1.evidence_id, "EV-WAL-1")
+            self.assertEqual(ws.get_schema_version(), 3)
+            self.assertEqual(
+                self._snapshot_db_structure(db_path)["schema_versions"], [2, 3]
+            )
+            self.assertEqual(len(ws.list_evidence_segments()), 2)
 
 
 if __name__ == "__main__":
