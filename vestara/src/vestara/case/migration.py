@@ -659,6 +659,11 @@ def _parse_metadata_json(raw: Any) -> dict[str, Any]:
     return {}
 
 
+def _is_strict_json_int(value: Any) -> bool:
+    """Return True iff `value` is a genuine JSON integer (explicitly rejecting bool and float)."""
+    return type(value) is int
+
+
 def _build_custody_index(
     conn: sqlite3.Connection,
 ) -> tuple[dict[str, list[dict[str, Any]]], dict[str, list[dict[str, Any]]]]:
@@ -673,11 +678,9 @@ def _build_custody_index(
         ev_id = str(r["evidence_id"])
         action = str(r["action"])
         try:
-            details = json.loads(r["details_json"])
-            if not isinstance(details, dict):
-                details = {}
+            details: Any = json.loads(r["details_json"])
         except json.JSONDecodeError:
-            details = {}
+            details = None
         entry = {"seq": int(r["seq"]), "action": action, "details": details}
         if action == "EVIDENCE_ACQUIRED":
             acquired_by_id.setdefault(ev_id, []).append(entry)
@@ -692,6 +695,8 @@ def _has_fail_stop_custody_proof(
 ) -> bool:
     """Apply Revision 2.4 / C-MIG-V2 version-gated fail-stop inference rules."""
     details = acquired_entry["details"]
+    if not isinstance(details, dict):
+        return False
     # Rule 1: Explicit acquisition_tool_version + error_policy == 'abort'
     tool_ver = str(details.get("acquisition_tool_version", "")).strip()
     if tool_ver and details.get("error_policy") == "abort":
@@ -704,7 +709,10 @@ def _has_fail_stop_custody_proof(
         acq_seq = int(acquired_entry["seq"])
         for st_entry in started_entries:
             if int(st_entry["seq"]) < acq_seq:
-                staging_path = str(st_entry["details"].get("staging_path", ""))
+                st_details = st_entry["details"]
+                if not isinstance(st_details, dict):
+                    continue
+                staging_path = str(st_details.get("staging_path", ""))
                 if staging_path.endswith(".raw.part"):
                     return True
     return False
@@ -1054,16 +1062,21 @@ def migrate_case_database_v3(
 
                 if latest_acq is not None:
                     d = latest_acq["details"]
-                    c_sha = str(d.get("sha256", ""))
-                    c_b2b = str(d.get("blake2b", ""))
-                    c_size = d.get("size_bytes")
-                    if (
-                        c_sha == sha256
-                        and c_b2b == blake2b
-                        and c_size is not None
-                        and int(c_size) == size_bytes
-                    ):
-                        custody_record_matches = True
+                    if isinstance(d, dict):
+                        c_sha = d.get("sha256")
+                        c_b2b = d.get("blake2b")
+                        c_size = d.get("size_bytes")
+                        if (
+                            isinstance(c_sha, str)
+                            and isinstance(c_b2b, str)
+                            and _is_strict_json_int(c_size)
+                            and c_sha == sha256
+                            and c_b2b == blake2b
+                            and c_size == size_bytes
+                        ):
+                            custody_record_matches = True
+                        else:
+                            custody_record_conflicts = True
                     else:
                         custody_record_conflicts = True
 
@@ -1566,27 +1579,48 @@ def verify_acquired_custody_binding(
             f"Missing signed EVIDENCE_ACQUIRED custody entry for evidence_id {evidence_id!r}"
         )
     else:
-        details = acquired_entries[-1].get("details", {})
-        c_sha = str(details.get("sha256", ""))
-        c_b2b = str(details.get("blake2b", ""))
-        c_size_raw = details.get("size_bytes")
-        try:
-            c_size = int(c_size_raw) if c_size_raw is not None else -1
-        except (TypeError, ValueError):
-            c_size = -1
+        last_entry = acquired_entries[-1]
+        if not isinstance(last_entry, dict) or "details" not in last_entry:
+            mismatches.append(
+                f"Malformed EVIDENCE_ACQUIRED custody entry structure for {evidence_id!r}"
+            )
+        else:
+            details = last_entry["details"]
+            if not isinstance(details, dict):
+                mismatches.append(
+                    f"Malformed EVIDENCE_ACQUIRED details (expected JSON object, "
+                    f"got {type(details).__name__}) for {evidence_id!r}"
+                )
+            else:
+                c_sha = details.get("sha256")
+                c_b2b = details.get("blake2b")
+                c_size = details.get("size_bytes")
 
-        if c_sha != item_sha256 or c_sha != segment_sha256:
-            mismatches.append(
-                f"EVIDENCE_ACQUIRED sha256 mismatch for {evidence_id!r}"
-            )
-        if c_b2b != item_blake2b or c_b2b != segment_blake2b:
-            mismatches.append(
-                f"EVIDENCE_ACQUIRED blake2b mismatch for {evidence_id!r}"
-            )
-        if c_size != item_size_bytes or c_size != segment_size_bytes:
-            mismatches.append(
-                f"EVIDENCE_ACQUIRED size_bytes mismatch for {evidence_id!r}"
-            )
+                if (
+                    not isinstance(c_sha, str)
+                    or c_sha != item_sha256
+                    or c_sha != segment_sha256
+                ):
+                    mismatches.append(
+                        f"EVIDENCE_ACQUIRED sha256 mismatch or malformed value for {evidence_id!r}"
+                    )
+                if (
+                    not isinstance(c_b2b, str)
+                    or c_b2b != item_blake2b
+                    or c_b2b != segment_blake2b
+                ):
+                    mismatches.append(
+                        f"EVIDENCE_ACQUIRED blake2b mismatch or malformed value for {evidence_id!r}"
+                    )
+                if not _is_strict_json_int(c_size):
+                    mismatches.append(
+                        f"Malformed EVIDENCE_ACQUIRED size_bytes (expected integer, "
+                        f"got {type(c_size).__name__}) for {evidence_id!r}"
+                    )
+                elif c_size != item_size_bytes or c_size != segment_size_bytes:
+                    mismatches.append(
+                        f"EVIDENCE_ACQUIRED size_bytes mismatch for {evidence_id!r}"
+                    )
 
     authenticated_custody = bool(chain_trusted and len(mismatches) == 0)
     return authenticated_custody, mismatches
