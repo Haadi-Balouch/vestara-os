@@ -58,9 +58,9 @@ from vestara.case.migration import (
 )
 from vestara.cli.main import main
 from vestara.common.ed25519 import SigningKeyPair, TrustedKeyStore
-from vestara.common.hashing import blake2b_256_hex, sha256_hex
+from vestara.common.hashing import blake2b_256_hex, canonical_json_bytes, sha256_hex
 from vestara.common.time import utc_now_iso
-from vestara.evidence.custody import CustodyChain
+from vestara.evidence.custody import CustodyChain, compute_entry_hash
 from vestara.evidence.verify import acquire_into_case, verify_evidence_image
 
 # Authentic v0.1.0 Schema v1 SQL (no schema_migrations table; 12 evidence_items columns)
@@ -2020,6 +2020,147 @@ class TestSchemaV3Migration(unittest.TestCase):
             len(after_examiner_snap["custody_checkpoints"]),
             len(before_snap["custody_checkpoints"]) + 1,
         )
+
+    # ---- 23. F1 Hardening: Strict JSON Integer size_bytes & Non-Object details --
+
+    def test_23_f1_malformed_custody_size_bytes_and_non_object_details(self) -> None:
+        # Test exact numeric-equal float (16.0 == 16), fractional float (16.9),
+        # boolean True on a 1-byte file (int(True) == 1 and True == 1 in Python!),
+        # null size_bytes, and non-object JSON details (list and string) inside a
+        # genuinely hash-linked & Ed25519-checkpointed VALID_AND_TRUSTED chain.
+        cases: list[tuple[str, bytes, object, str]] = [
+            ("float_exact", b"0123456789abcdef", 16.0, "got float"),
+            ("float_frac", b"0123456789abcdef", 16.9, "got float"),
+            ("bool_true_1byte", b"X", True, "got bool"),
+            ("null_size", b"0123456789abcdef", None, "got NoneType"),
+            ("non_object_list", b"0123456789abcdef", ["not", "a", "dict"], "expected JSON object, got list"),
+            ("non_object_str", b"0123456789abcdef", "not-a-dict", "expected JSON object, got str"),
+        ]
+
+        for name, payload, malformed_val, expected_fragment in cases:
+            case_dir = self.tmp_dir / f"f1-malformed-{name}"
+            ws, kp = CaseWorkspace.initialize(
+                root_dir=case_dir,
+                case_id=f"CASE-F1-MAL-{name.upper()}",
+                examiner="Examiner Alice",
+                key_store_dir=self.keystore_dir,
+            )
+            store = TrustedKeyStore(self.keystore_dir)
+            store.add_key(kp.public_key_hex, label=f"F1-{name}")
+
+            ev_path = case_dir / "evidence" / "EV-MAL-01.raw"
+            ev_path.write_bytes(payload)
+            r_sha = sha256_hex(payload)
+            r_b2b = blake2b_256_hex(payload)
+            r_sz = len(payload)
+            ts = utc_now_iso()
+
+            if name.startswith("non_object_"):
+                details_obj: object = malformed_val
+            else:
+                details_obj = {
+                    "label": f"Malformed {name}",
+                    "image_path": str(ev_path),
+                    "size_bytes": malformed_val,
+                    "sha256": r_sha,
+                    "blake2b": r_b2b,
+                }
+
+            with ws.connect() as conn:
+                conn.execute(
+                    """
+                    INSERT INTO evidence_items (
+                        evidence_id, label, source_path, image_path, size_bytes,
+                        sha256, blake2b, acquisition_mode, protection_state,
+                        acquired_at, verification_status, image_format,
+                        container_relpath, segment_count, total_container_bytes,
+                        acquired_stream_sha256, acquired_stream_blake2b, read_error_assurance
+                    ) VALUES ('EV-MAL-01', ?, '/dev/sde', ?, ?, ?, ?, 'offline',
+                              'KERNEL_EVIDENCE_LOCKED_RO', ?, 'VERIFIED_AT_ACQUISITION', 'raw',
+                              'evidence/EV-MAL-01.raw', 1, ?, ?, ?, 'VERIFIED_ZERO_ERRORS')
+                    """,
+                    (f"Malformed {name}", str(ev_path), r_sz, r_sha, r_b2b, ts, r_sz, r_sha, r_b2b),
+                )
+                conn.execute(
+                    """
+                    INSERT INTO evidence_segments (
+                        evidence_id, segment_index, segment_filename, segment_relpath,
+                        size_bytes, sha256, blake2b, provenance_source, verification_status
+                    ) VALUES ('EV-MAL-01', 1, 'EV-MAL-01.raw', 'evidence/EV-MAL-01.raw',
+                              ?, ?, ?, 'ACQUISITION_CUSTODY_SIGNED', 'VERIFIED_AT_ACQUISITION')
+                    """,
+                    (r_sz, r_sha, r_b2b),
+                )
+                # Insert validly hash-linked + Ed25519-checkpointed custody entry (including non-object details)
+                last = conn.execute(
+                    "SELECT seq, entry_hash FROM custody_journal ORDER BY seq DESC LIMIT 1"
+                ).fetchone()
+                next_seq = int(last["seq"]) + 1
+                prev_hash = str(last["entry_hash"])
+                entry_hash = compute_entry_hash(
+                    seq=next_seq,
+                    timestamp=ts,
+                    actor="Examiner Alice",
+                    action="EVIDENCE_ACQUIRED",
+                    evidence_id="EV-MAL-01",
+                    details=details_obj,  # type: ignore[arg-type]
+                    prev_hash=prev_hash,
+                )
+                details_json = canonical_json_bytes(details_obj).decode("utf-8")
+                conn.execute(
+                    """
+                    INSERT INTO custody_journal
+                        (seq, timestamp, actor, action, evidence_id, details_json, prev_hash, entry_hash)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        next_seq,
+                        ts,
+                        "Examiner Alice",
+                        "EVIDENCE_ACQUIRED",
+                        "EV-MAL-01",
+                        details_json,
+                        prev_hash,
+                        entry_hash,
+                    ),
+                )
+                chain = CustodyChain(conn)
+                chain.create_checkpoint(kp, timestamp=ts)
+                # Confirm the custody chain itself is genuinely VALID_AND_TRUSTED
+                c_check = chain.verify_chain(trust_store=store)
+                self.assertTrue(c_check.valid, f"Chain invalid for {name}: {c_check.errors}")
+                self.assertTrue(c_check.trusted_signer)
+
+            # 1. verify_migrated_raw_evidence() must NOT raise and must reject authenticated custody
+            phys = verify_migrated_raw_evidence(
+                case_dir,
+                evidence_id="EV-MAL-01",
+                key_store_dir=self.keystore_dir,
+                trust_store=store,
+                update_db=False,
+            )
+            self.assertEqual(len(phys), 1)
+            self.assertFalse(phys[0].passed, f"{name}: verify_migrated_raw_evidence should fail")
+            self.assertFalse(phys[0].authenticated_custody, f"{name}: must not be authenticated")
+            self.assertEqual(phys[0].verification_status, STATUS_TAMPER_DETECTED)
+            self.assertEqual(phys[0].verification_summary, SUMMARY_FAILED_TAMPER)
+            self.assertTrue(
+                any(expected_fragment in m for m in phys[0].mismatches),
+                f"{name}: expected {expected_fragment!r} in {phys[0].mismatches}",
+            )
+
+            # 2. verify_evidence_image() must NOT raise and must reject authenticated custody
+            rep = verify_evidence_image(
+                ws, "EV-MAL-01", actor="Examiner Alice", trust_store=store
+            )
+            self.assertFalse(rep.passed, f"{name}: verify_evidence_image should fail")
+            self.assertFalse(rep.authenticated_custody, f"{name}: must not be authenticated")
+            self.assertEqual(rep.verification_status, STATUS_TAMPER_DETECTED)
+            self.assertEqual(rep.verification_summary, SUMMARY_FAILED_TAMPER)
+            self.assertTrue(
+                any(expected_fragment in m for m in rep.mismatches),
+                f"{name}: expected {expected_fragment!r} in {rep.mismatches}",
+            )
 
 
 if __name__ == "__main__":
