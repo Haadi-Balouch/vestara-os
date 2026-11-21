@@ -9,16 +9,24 @@ from pathlib import Path
 import sqlite3
 from typing import Any, Iterator
 
+from vestara.case.migration import (
+    EVIDENCE_SEGMENTS_TABLE_SQL,
+    SCHEMA_VERSION_V3,
+    SchemaMigrationReport,
+    migrate_case_database_v3,
+)
 from vestara.common.ed25519 import (
     SigningKeyPair,
+    TrustedKeyStore,
     compute_public_key_fingerprint,
     get_default_key_store_dir,
 )
 from vestara.common.time import utc_now_iso
 
-CURRENT_SCHEMA_VERSION = 2
+CURRENT_SCHEMA_VERSION = SCHEMA_VERSION_V3
 
-SCHEMA_SQL = """
+SCHEMA_SQL = (
+    """
 PRAGMA foreign_keys = ON;
 
 CREATE TABLE IF NOT EXISTS schema_migrations (
@@ -37,25 +45,50 @@ CREATE TABLE IF NOT EXISTS case_metadata (
 );
 
 CREATE TABLE IF NOT EXISTS evidence_items (
-    evidence_id          TEXT PRIMARY KEY,
-    label                TEXT NOT NULL,
-    source_path          TEXT NOT NULL,
-    image_path           TEXT NOT NULL,
-    size_bytes           INTEGER NOT NULL,
-    sha256               TEXT NOT NULL,
-    blake2b              TEXT NOT NULL,
-    acquisition_mode     TEXT NOT NULL CHECK (acquisition_mode IN ('offline', 'live')),
-    protection_state     TEXT NOT NULL,
-    acquired_at          TEXT NOT NULL,
-    started_at           TEXT,
-    completed_at         TEXT,
-    acquisition_tool     TEXT NOT NULL DEFAULT 'vestara-raw-streamer',
-    kernel_release       TEXT NOT NULL DEFAULT '',
-    source_metadata_json TEXT NOT NULL DEFAULT '{}',
-    verified_at          TEXT,
-    verification_status  TEXT NOT NULL DEFAULT 'UNVERIFIED'
+    evidence_id              TEXT PRIMARY KEY,
+    label                    TEXT NOT NULL,
+    source_path              TEXT NOT NULL,
+    image_path               TEXT NOT NULL,
+    size_bytes               INTEGER NOT NULL,
+    sha256                   TEXT NOT NULL,
+    blake2b                  TEXT NOT NULL,
+    acquisition_mode         TEXT NOT NULL CHECK (acquisition_mode IN ('offline', 'live')),
+    protection_state         TEXT NOT NULL,
+    acquired_at              TEXT NOT NULL,
+    started_at               TEXT,
+    completed_at             TEXT,
+    acquisition_tool         TEXT NOT NULL DEFAULT 'vestara-raw-streamer',
+    kernel_release           TEXT NOT NULL DEFAULT '',
+    source_metadata_json     TEXT NOT NULL DEFAULT '{}',
+    verified_at              TEXT,
+    verification_status      TEXT NOT NULL DEFAULT 'UNVERIFIED',
+    image_format             TEXT NOT NULL DEFAULT 'raw' CHECK (image_format IN ('raw', 'e01')),
+    container_relpath        TEXT NOT NULL DEFAULT '',
+    compression_level        TEXT NOT NULL DEFAULT 'none',
+    segment_count            INTEGER NOT NULL DEFAULT 1,
+    total_container_bytes    INTEGER NOT NULL DEFAULT 0,
+    acquisition_tool_version TEXT NOT NULL DEFAULT '',
+    error_policy             TEXT NOT NULL DEFAULT '',
+    source_stream_sha256     TEXT,
+    source_stream_blake2b    TEXT,
+    acquired_stream_sha256   TEXT NOT NULL DEFAULT '',
+    acquired_stream_blake2b  TEXT NOT NULL DEFAULT '',
+    readable_extents_sha256  TEXT,
+    read_error_assurance     TEXT NOT NULL DEFAULT 'LEGACY_UNKNOWN_ASSURANCE'
+        CHECK (read_error_assurance IN (
+            'VERIFIED_ZERO_ERRORS',
+            'DEGRADED_ZERO_FILLED',
+            'INCOMPLETE_OR_FAILED',
+            'LEGACY_FAIL_STOP_INFERRED',
+            'LEGACY_UNKNOWN_ASSURANCE'
+        )),
+    bad_sector_count         INTEGER NOT NULL DEFAULT 0,
+    bad_sector_ranges_json   TEXT NOT NULL DEFAULT '[]',
+    e01_metadata_json        TEXT NOT NULL DEFAULT '{}'
 );
-
+"""
+    + EVIDENCE_SEGMENTS_TABLE_SQL
+    + """
 CREATE TABLE IF NOT EXISTS custody_journal (
     seq          INTEGER PRIMARY KEY AUTOINCREMENT,
     timestamp    TEXT NOT NULL,
@@ -119,33 +152,65 @@ CREATE TABLE IF NOT EXISTS correlation_findings (
     provenance_json     TEXT NOT NULL
 );
 """
+)
+
+
+def _db_needs_v3_migration(db_path: Path) -> bool:
+    """Return True if an existing case database has `evidence_items` but lacks Schema v3."""
+    if not db_path.is_file():
+        return False
+    conn = sqlite3.connect(str(db_path))
+    try:
+        ev_tbl = conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'evidence_items'"
+        ).fetchone()
+        if ev_tbl is None:
+            return False
+        mig_tbl = conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'schema_migrations'"
+        ).fetchone()
+        if mig_tbl is None:
+            return True
+        v3_row = conn.execute(
+            "SELECT 1 FROM schema_migrations WHERE version = ?",
+            (CURRENT_SCHEMA_VERSION,),
+        ).fetchone()
+        return v3_row is None
+    finally:
+        conn.close()
 
 
 def _ensure_migrations(conn: sqlite3.Connection) -> None:
-    """Apply non-destructive schema migrations for v0.1.0 databases."""
-    conn.execute(
-        "CREATE TABLE IF NOT EXISTS schema_migrations (version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL)"
-    )
+    """Backwards-compatible migration guard for direct connection callers."""
+    ev_tbl = conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'evidence_items'"
+    ).fetchone()
+    if ev_tbl is None:
+        return
+    mig_tbl = conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'schema_migrations'"
+    ).fetchone()
+    if mig_tbl is not None:
+        v3_row = conn.execute(
+            "SELECT 1 FROM schema_migrations WHERE version = ?",
+            (CURRENT_SCHEMA_VERSION,),
+        ).fetchone()
+        if v3_row is not None:
+            return
+    # Record version 3 if tables were freshly created with Schema v3 columns
     cols = {
         row[1]
         for row in conn.execute("PRAGMA table_info(evidence_items)").fetchall()
     }
-    if cols and "started_at" not in cols:
-        conn.execute("ALTER TABLE evidence_items ADD COLUMN started_at TEXT")
-        conn.execute("ALTER TABLE evidence_items ADD COLUMN completed_at TEXT")
+    if "read_error_assurance" in cols and "container_relpath" in cols:
         conn.execute(
-            "ALTER TABLE evidence_items ADD COLUMN acquisition_tool TEXT NOT NULL DEFAULT 'vestara-raw-streamer'"
+            "CREATE TABLE IF NOT EXISTS schema_migrations "
+            "(version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL)"
         )
         conn.execute(
-            "ALTER TABLE evidence_items ADD COLUMN kernel_release TEXT NOT NULL DEFAULT ''"
+            "INSERT OR IGNORE INTO schema_migrations (version, applied_at) VALUES (?, ?)",
+            (CURRENT_SCHEMA_VERSION, utc_now_iso()),
         )
-        conn.execute(
-            "ALTER TABLE evidence_items ADD COLUMN source_metadata_json TEXT NOT NULL DEFAULT '{}'"
-        )
-    conn.execute(
-        "INSERT OR IGNORE INTO schema_migrations (version, applied_at) VALUES (?, ?)",
-        (CURRENT_SCHEMA_VERSION, utc_now_iso()),
-    )
 
 
 @dataclass(frozen=True)
@@ -176,6 +241,32 @@ class CaseMetadata:
 
 
 @dataclass(frozen=True)
+class EvidenceSegmentRecord:
+    evidence_id: str
+    segment_index: int
+    segment_filename: str
+    segment_relpath: str
+    size_bytes: int
+    sha256: str
+    blake2b: str
+    provenance_source: str
+    verification_status: str
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "evidence_id": self.evidence_id,
+            "segment_index": self.segment_index,
+            "segment_filename": self.segment_filename,
+            "segment_relpath": self.segment_relpath,
+            "size_bytes": self.size_bytes,
+            "sha256": self.sha256,
+            "blake2b": self.blake2b,
+            "provenance_source": self.provenance_source,
+            "verification_status": self.verification_status,
+        }
+
+
+@dataclass(frozen=True)
 class EvidenceRecord:
     evidence_id: str
     label: str
@@ -193,6 +284,22 @@ class EvidenceRecord:
     completed_at: str | None = None
     acquisition_tool: str = "vestara-raw-streamer"
     kernel_release: str = ""
+    image_format: str = "raw"
+    container_relpath: str = ""
+    compression_level: str = "none"
+    segment_count: int = 1
+    total_container_bytes: int = 0
+    acquisition_tool_version: str = ""
+    error_policy: str = ""
+    source_stream_sha256: str | None = None
+    source_stream_blake2b: str | None = None
+    acquired_stream_sha256: str = ""
+    acquired_stream_blake2b: str = ""
+    readable_extents_sha256: str | None = None
+    read_error_assurance: str = "LEGACY_UNKNOWN_ASSURANCE"
+    bad_sector_count: int = 0
+    bad_sector_ranges_json: str = "[]"
+    e01_metadata_json: str = "{}"
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -212,6 +319,22 @@ class EvidenceRecord:
             "kernel_release": self.kernel_release,
             "verified_at": self.verified_at,
             "verification_status": self.verification_status,
+            "image_format": self.image_format,
+            "container_relpath": self.container_relpath,
+            "compression_level": self.compression_level,
+            "segment_count": self.segment_count,
+            "total_container_bytes": self.total_container_bytes,
+            "acquisition_tool_version": self.acquisition_tool_version,
+            "error_policy": self.error_policy,
+            "source_stream_sha256": self.source_stream_sha256,
+            "source_stream_blake2b": self.source_stream_blake2b,
+            "acquired_stream_sha256": self.acquired_stream_sha256,
+            "acquired_stream_blake2b": self.acquired_stream_blake2b,
+            "readable_extents_sha256": self.readable_extents_sha256,
+            "read_error_assurance": self.read_error_assurance,
+            "bad_sector_count": self.bad_sector_count,
+            "bad_sector_ranges_json": self.bad_sector_ranges_json,
+            "e01_metadata_json": self.e01_metadata_json,
         }
 
 
@@ -248,17 +371,63 @@ class CaseWorkspace:
             )
 
     @contextmanager
-    def connect(self) -> Iterator[sqlite3.Connection]:
+    def connect(self, *, auto_migrate: bool = True) -> Iterator[sqlite3.Connection]:
+        if auto_migrate and _db_needs_v3_migration(self.db_path):
+            migrate_case_database_v3(
+                self.root_dir,
+                db_path=self.db_path,
+                key_store_dir=self.private_key_store_dir,
+            )
         conn = sqlite3.connect(self.db_path)
         conn.row_factory = sqlite3.Row
         conn.execute("PRAGMA foreign_keys = ON;")
+        conn.execute("PRAGMA journal_mode = WAL;")
+        conn.execute("PRAGMA synchronous = FULL;")
         try:
-            _ensure_migrations(conn)
             yield conn
             conn.commit()
         except Exception:
             conn.rollback()
             raise
+        finally:
+            conn.close()
+
+    def migrate_to_v3(
+        self,
+        *,
+        trusted_pubkey: str | Path | None = None,
+        trust_store: TrustedKeyStore | None = None,
+        verify_files: bool = False,
+        quarantine_anomalies: bool = False,
+        allow_unauthenticated_custody: bool = False,
+    ) -> SchemaMigrationReport:
+        """Explicitly run atomic Schema v1/v2 -> v3 migration on this case workspace."""
+        return migrate_case_database_v3(
+            self.root_dir,
+            db_path=self.db_path,
+            key_store_dir=self.private_key_store_dir,
+            trusted_pubkey=trusted_pubkey,
+            trust_store=trust_store,
+            verify_files=verify_files,
+            quarantine_anomalies=quarantine_anomalies,
+            allow_unauthenticated_custody=allow_unauthenticated_custody,
+        )
+
+    def get_schema_version(self) -> int:
+        """Return the highest applied schema version without triggering migration."""
+        if not self.db_path.is_file():
+            raise FileNotFoundError(f"Case database not found at {self.db_path}")
+        conn = sqlite3.connect(self.db_path)
+        try:
+            mig_tbl = conn.execute(
+                "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'schema_migrations'"
+            ).fetchone()
+            if mig_tbl is None:
+                return 1
+            row = conn.execute("SELECT MAX(version) FROM schema_migrations").fetchone()
+            if row is None or row[0] is None:
+                return 1
+            return int(row[0])
         finally:
             conn.close()
 
@@ -292,8 +461,12 @@ class CaseWorkspace:
         created_at = utc_now_iso()
         effective_title = title.strip() or f"Investigation {case_id}"
 
-        with ws.connect() as conn:
+        with ws.connect(auto_migrate=False) as conn:
             conn.executescript(SCHEMA_SQL)
+            conn.execute(
+                "INSERT OR IGNORE INTO schema_migrations (version, applied_at) VALUES (?, ?)",
+                (CURRENT_SCHEMA_VERSION, created_at),
+            )
             conn.execute(
                 """
                 INSERT INTO case_metadata
@@ -377,6 +550,37 @@ class CaseWorkspace:
                 raise KeyError(f"Evidence item not found: {evidence_id}")
             return self._row_to_evidence(row)
 
+    def list_evidence_segments(
+        self,
+        evidence_id: str | None = None,
+    ) -> list[EvidenceSegmentRecord]:
+        with self.connect() as conn:
+            if evidence_id is not None:
+                rows = conn.execute(
+                    "SELECT * FROM evidence_segments WHERE evidence_id = ? "
+                    "ORDER BY segment_index ASC",
+                    (evidence_id,),
+                ).fetchall()
+            else:
+                rows = conn.execute(
+                    "SELECT * FROM evidence_segments "
+                    "ORDER BY evidence_id ASC, segment_index ASC"
+                ).fetchall()
+            return [
+                EvidenceSegmentRecord(
+                    evidence_id=str(r["evidence_id"]),
+                    segment_index=int(r["segment_index"]),
+                    segment_filename=str(r["segment_filename"]),
+                    segment_relpath=str(r["segment_relpath"]),
+                    size_bytes=int(r["size_bytes"]),
+                    sha256=str(r["sha256"]),
+                    blake2b=str(r["blake2b"]),
+                    provenance_source=str(r["provenance_source"]),
+                    verification_status=str(r["verification_status"]),
+                )
+                for r in rows
+            ]
+
     @staticmethod
     def _row_to_evidence(row: sqlite3.Row) -> EvidenceRecord:
         keys = row.keys()
@@ -404,5 +608,79 @@ class CaseWorkspace:
                 row["kernel_release"]
                 if "kernel_release" in keys and row["kernel_release"]
                 else ""
+            ),
+            image_format=(
+                str(row["image_format"])
+                if "image_format" in keys and row["image_format"]
+                else "raw"
+            ),
+            container_relpath=(
+                str(row["container_relpath"])
+                if "container_relpath" in keys and row["container_relpath"] is not None
+                else ""
+            ),
+            compression_level=(
+                str(row["compression_level"])
+                if "compression_level" in keys and row["compression_level"]
+                else "none"
+            ),
+            segment_count=(
+                int(row["segment_count"])
+                if "segment_count" in keys and row["segment_count"] is not None
+                else 1
+            ),
+            total_container_bytes=(
+                int(row["total_container_bytes"])
+                if "total_container_bytes" in keys and row["total_container_bytes"] is not None
+                else int(row["size_bytes"])
+            ),
+            acquisition_tool_version=(
+                str(row["acquisition_tool_version"])
+                if "acquisition_tool_version" in keys and row["acquisition_tool_version"] is not None
+                else ""
+            ),
+            error_policy=(
+                str(row["error_policy"])
+                if "error_policy" in keys and row["error_policy"] is not None
+                else ""
+            ),
+            source_stream_sha256=(
+                row["source_stream_sha256"] if "source_stream_sha256" in keys else None
+            ),
+            source_stream_blake2b=(
+                row["source_stream_blake2b"] if "source_stream_blake2b" in keys else None
+            ),
+            acquired_stream_sha256=(
+                str(row["acquired_stream_sha256"])
+                if "acquired_stream_sha256" in keys and row["acquired_stream_sha256"] is not None
+                else ""
+            ),
+            acquired_stream_blake2b=(
+                str(row["acquired_stream_blake2b"])
+                if "acquired_stream_blake2b" in keys and row["acquired_stream_blake2b"] is not None
+                else ""
+            ),
+            readable_extents_sha256=(
+                row["readable_extents_sha256"] if "readable_extents_sha256" in keys else None
+            ),
+            read_error_assurance=(
+                str(row["read_error_assurance"])
+                if "read_error_assurance" in keys and row["read_error_assurance"]
+                else "LEGACY_UNKNOWN_ASSURANCE"
+            ),
+            bad_sector_count=(
+                int(row["bad_sector_count"])
+                if "bad_sector_count" in keys and row["bad_sector_count"] is not None
+                else 0
+            ),
+            bad_sector_ranges_json=(
+                str(row["bad_sector_ranges_json"])
+                if "bad_sector_ranges_json" in keys and row["bad_sector_ranges_json"] is not None
+                else "[]"
+            ),
+            e01_metadata_json=(
+                str(row["e01_metadata_json"])
+                if "e01_metadata_json" in keys and row["e01_metadata_json"] is not None
+                else "{}"
             ),
         )
