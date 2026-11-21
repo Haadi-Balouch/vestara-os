@@ -1235,6 +1235,16 @@ class TestSchemaV3Migration(unittest.TestCase):
             # Call 3: open leaf 'disk.raw' rooted at nested fd (102)
             self.assertEqual(open_calls[2][0], "disk.raw")
             self.assertEqual(open_calls[2][2], 102)
+            # Verify POSIX security flags when present on host OS
+            for flag_name in ("O_NOFOLLOW", "O_DIRECTORY", "O_CLOEXEC"):
+                flag_val = getattr(os, flag_name, 0)
+                if flag_val:
+                    self.assertTrue(open_calls[0][1] & flag_val, f"Missing {flag_name} on root open")
+                    self.assertTrue(open_calls[1][1] & flag_val, f"Missing {flag_name} on intermediate open")
+            for flag_name in ("O_NOFOLLOW", "O_CLOEXEC", "O_NONBLOCK"):
+                flag_val = getattr(os, flag_name, 0)
+                if flag_val:
+                    self.assertTrue(open_calls[2][1] & flag_val, f"Missing {flag_name} on leaf open")
             self.assertEqual(closed_fds, [101, 102])
 
             # ELOOP on symlink leaf must raise MigrationSecurityError and close dir fd
@@ -1416,6 +1426,105 @@ class TestSchemaV3Migration(unittest.TestCase):
         self.assertEqual(ws.get_evidence("EV-POST-TAMP-01").verification_status, STATUS_TAMPER_DETECTED)
         self.assertEqual(ws.get_evidence("EV-POST-TAMP-01").sha256, orig_sha2)
         self.assertEqual(ws.get_evidence("EV-POST-TAMP-01").blake2b, orig_b2b2)
+
+    @unittest.skipUnless(os.name == "posix", "Native Linux POSIX symlink/FIFO/fd-leak verification")
+    def test_17_native_posix_symlinks_fifo_and_fd_cleanup(self) -> None:
+        """Exercises real Linux kernel dir_fd + O_NOFOLLOW + O_NONBLOCK + /proc/self/fd leak checks."""
+        self.assertTrue(mig_mod._supports_posix_dir_fd_open())
+
+        def open_fd_count() -> int:
+            return len(os.listdir("/proc/self/fd"))
+
+        baseline_fds = open_fd_count()
+
+        # 1. Intermediate directory symlink inside evidence/
+        outside_dir = self.tmp_dir / "outside_target_dir"
+        outside_dir.mkdir()
+        (outside_dir / "secret.raw").write_bytes(b"OUTSIDE_DIR_SECRET_BYTES")
+
+        case_inter, kp_i, store_i = self._create_legacy_case("posix-inter-sym", schema_version=2)
+        os.symlink(outside_dir, case_inter / "evidence" / "sublink")
+        self._add_legacy_raw_evidence(
+            case_inter,
+            kp_i,
+            schema_version=2,
+            evidence_id="EV-INTER-SYM",
+            filename="sublink/secret.raw",
+            payload=b"OUTSIDE_DIR_SECRET_BYTES",
+            stored_image_path="evidence/sublink/secret.raw",
+            write_file=False,
+        )
+        before_i = self._snapshot_db_structure(case_inter / "case.sqlite")
+        with self.assertRaises(MigrationSecurityError) as ctx_i:
+            migrate_case_database_v3(
+                case_inter, key_store_dir=self.keystore_dir, trust_store=store_i
+            )
+        self.assertEqual(ctx_i.exception.code, "MIGRATION_SYMLINK_OR_TRAVERSAL_REJECTED")
+        self.assertEqual(before_i, self._snapshot_db_structure(case_inter / "case.sqlite"))
+
+        # 2. Root evidence/ directory itself is a symlink
+        case_root_sym, kp_r, store_r = self._create_legacy_case("posix-root-sym", schema_version=2)
+        shutil.rmtree(case_root_sym / "evidence")
+        os.symlink(outside_dir, case_root_sym / "evidence")
+        self._add_legacy_raw_evidence(
+            case_root_sym,
+            kp_r,
+            schema_version=2,
+            evidence_id="EV-ROOT-SYM",
+            filename="secret.raw",
+            payload=b"OUTSIDE_DIR_SECRET_BYTES",
+            stored_image_path="evidence/secret.raw",
+            write_file=False,
+        )
+        before_r = self._snapshot_db_structure(case_root_sym / "case.sqlite")
+        with self.assertRaises(MigrationSecurityError) as ctx_r:
+            migrate_case_database_v3(
+                case_root_sym, key_store_dir=self.keystore_dir, trust_store=store_r
+            )
+        self.assertEqual(ctx_r.exception.code, "MIGRATION_SYMLINK_OR_TRAVERSAL_REJECTED")
+        self.assertEqual(before_r, self._snapshot_db_structure(case_root_sym / "case.sqlite"))
+
+        # 3. Real POSIX FIFO (named pipe) inside evidence/ must be rejected without blocking
+        case_fifo, kp_f, store_f = self._create_legacy_case("posix-fifo", schema_version=2)
+        fifo_path = case_fifo / "evidence" / "EV-FIFO.raw"
+        os.mkfifo(fifo_path)
+        self._add_legacy_raw_evidence(
+            case_fifo,
+            kp_f,
+            schema_version=2,
+            evidence_id="EV-FIFO-01",
+            filename="EV-FIFO.raw",
+            payload=b"NONEMPTY",
+            write_file=False,
+        )
+        before_f = self._snapshot_db_structure(case_fifo / "case.sqlite")
+        with self.assertRaises(MigrationSecurityError) as ctx_f:
+            migrate_case_database_v3(
+                case_fifo, key_store_dir=self.keystore_dir, trust_store=store_f
+            )
+        self.assertEqual(ctx_f.exception.code, "MIGRATION_SYMLINK_OR_TRAVERSAL_REJECTED")
+        self.assertEqual(before_f, self._snapshot_db_structure(case_fifo / "case.sqlite"))
+
+        # 4. Direct open_evidence_file_safe calls across success, ENOENT, ELOOP, FIFO must leak 0 fds
+        ev_clean = self.tmp_dir / "posix-fd-clean" / "evidence"
+        (ev_clean / "deep").mkdir(parents=True)
+        (ev_clean / "deep" / "ok.raw").write_bytes(b"OK_PAYLOAD")
+        os.symlink(outside_dir / "secret.raw", ev_clean / "deep" / "leaf_link.raw")
+
+        fd, st = open_evidence_file_safe(ev_clean, ("deep", "ok.raw"))
+        try:
+            self.assertTrue(stat_mod.S_ISREG(st.st_mode))
+            self.assertEqual(st.st_size, len(b"OK_PAYLOAD"))
+        finally:
+            os.close(fd)
+
+        with self.assertRaises(FileNotFoundError):
+            open_evidence_file_safe(ev_clean, ("deep", "does_not_exist.raw"))
+        with self.assertRaises(MigrationSecurityError):
+            open_evidence_file_safe(ev_clean, ("deep", "leaf_link.raw"))
+
+        # Verify zero leaked file descriptors in /proc/self/fd
+        self.assertEqual(open_fd_count(), baseline_fds)
 
 
 if __name__ == "__main__":
