@@ -15,6 +15,7 @@ import sys
 import tempfile
 from types import SimpleNamespace
 import unittest
+from unittest import mock
 
 from vestara.evidence.source_safety import (
     BLKGETDISKSEQ_IOCTL,
@@ -1317,7 +1318,7 @@ class TestTopologyMountsSwapsAndCollision(unittest.TestCase):
                 proc_swaps_path=self.swaps, stat_fn=lambda p: dev_map[p],
             )
 
-        # 4. Partition legitimately omitting slaves/ (matching real Linux kernel sysfs) -> succeeds
+        # 4. Partition legitimately omitting slaves/ (ENOENT, matching Linux kernel sysfs) -> succeeds
         s4 = self.tmp_path / "sys_part_no_slaves_ok"
         b4 = _SyntheticSysfs(s4)
         b4.add_disk("sda", 8, 0)
@@ -1328,6 +1329,28 @@ class TestTopologyMountsSwapsAndCollision(unittest.TestCase):
             proc_swaps_path=self.swaps, stat_fn=lambda p: dev_map[p],
         )
         self.assertTrue(rep_ok.is_safe_for_acquisition)
+
+        # 4b. PermissionError / EIO while inspecting partition sda1's slaves/ MUST fail closed
+        #     (never mistaken for genuine ENOENT absence!)
+        real_lstat = os.lstat
+        for err_cls, err_no, err_msg in (
+            (PermissionError, errno.EACCES, "Permission denied"),
+            (OSError, errno.EIO, "Input/output error"),
+        ):
+            with self.subTest(partition_slaves_errno=err_no):
+                def _failing_lstat(path, *args, _cls=err_cls, _eno=err_no, _msg=err_msg, **kwargs):
+                    p_str = os.fspath(path)
+                    if p_str.endswith(os.path.join("sda1", "slaves")):
+                        raise _cls(_eno, _msg, p_str)
+                    return real_lstat(path, *args, **kwargs)
+
+                with mock.patch("vestara.evidence.source_safety.os.lstat", side_effect=_failing_lstat):
+                    with self.assertRaises(SysfsInspectionError) as ctx_perm:
+                        inspect_device_holders_and_mounts(
+                            "/dev/sda1", sysfs_root=s4, proc_mountinfo_path=self.mountinfo,
+                            proc_swaps_path=self.swaps, stat_fn=lambda p: dev_map[p],
+                        )
+                self.assertIn("slaves", str(ctx_perm.exception))
 
         # 5. Non-directory regular file in place of holders/ or slaves/ -> SysfsInspectionError
         for rel_name in ("holders", "slaves"):

@@ -1475,18 +1475,34 @@ def _iter_sysfs_relation_entries(
         sysfs_root / "block" / node_kname / relation_dir_name,
     )
     for candidate in candidates:
-        # Use exists() or is_symlink() so dangling symlinks and non-directory entries are caught!
-        if candidate.is_symlink() or candidate.exists():
-            resolved_cand = _assert_path_within_sysfs(
-                candidate, sysfs_root, f"{node_kname}/{relation_dir_name}"
+        # Use os.lstat() explicitly so PermissionError/EIO/ENOTDIR/etc. are never
+        # mistaken for genuine ENOENT absence (unlike Path.exists()/Path.is_symlink()).
+        try:
+            os.lstat(candidate)
+        except FileNotFoundError:
+            continue
+        except OSError as exc:
+            raise SysfsInspectionError(
+                f"Failed to inspect sysfs relation path {str(candidate)!r} "
+                f"({node_kname}/{relation_dir_name}, errno={exc.errno}): {exc}"
+            ) from exc
+
+        resolved_cand = _assert_path_within_sysfs(
+            candidate, sysfs_root, f"{node_kname}/{relation_dir_name}"
+        )
+        try:
+            resolved_st = os.stat(resolved_cand)
+        except OSError as exc:
+            raise SysfsInspectionError(
+                f"Failed to stat resolved sysfs relation path {str(resolved_cand)!r}: {exc}"
+            ) from exc
+        if not stat_mod.S_ISDIR(int(resolved_st.st_mode)):
+            raise SysfsInspectionError(
+                f"Malformed sysfs relation entry {str(candidate)!r}: expected directory"
             )
-            if not resolved_cand.is_dir():
-                raise SysfsInspectionError(
-                    f"Malformed sysfs relation entry {str(candidate)!r}: expected directory"
-                )
-            if resolved_cand not in seen_rel_dirs:
-                seen_rel_dirs.add(resolved_cand)
-                rel_dirs.append(resolved_cand)
+        if resolved_cand not in seen_rel_dirs:
+            seen_rel_dirs.add(resolved_cand)
+            rel_dirs.append(resolved_cand)
 
     if require_present and not rel_dirs:
         raise SysfsInspectionError(
