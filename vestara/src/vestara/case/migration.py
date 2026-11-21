@@ -221,6 +221,7 @@ class PhysicalVerificationItemResult:
     actual_blake2b: str | None
     mismatches: list[str]
     verification_summary: str = ""
+    journaled_in_custody: bool = False
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -228,6 +229,7 @@ class PhysicalVerificationItemResult:
             "segment_relpath": self.segment_relpath,
             "provenance_source": self.provenance_source,
             "authenticated_custody": self.authenticated_custody,
+            "journaled_in_custody": self.journaled_in_custody,
             "passed": self.passed,
             "verification_status": self.verification_status,
             "verification_summary": self.verification_summary,
@@ -406,6 +408,12 @@ def open_evidence_file_safe(
     - `FileNotFoundError`: if `evidence_dir` or the target file does not exist.
     - `MigrationSecurityError`: if `evidence_dir` or any traversed component is a symlink,
       not a directory/regular file, or escapes `evidence_dir`.
+
+    Concurrent-Modification Limitation (F3):
+        Descriptor-relative traversal (`dir_fd` + `O_NOFOLLOW`) and `fstat()` prevent
+        path/symlink substitution during open and verify opened file type and size, but
+        do NOT make underlying inode bytes immutable against concurrent same-UID or
+        privileged writers (documented residual limitation; Revision 2.4 Section 8.2).
     """
     if not rel_parts:
         raise MigrationSecurityError(
@@ -1501,6 +1509,89 @@ def migrate_case_database_v3(
         conn.close()
 
 
+def verify_acquired_custody_binding(
+    *,
+    evidence_id: str,
+    item_sha256: str,
+    item_blake2b: str,
+    item_size_bytes: int,
+    segment_sha256: str,
+    segment_blake2b: str,
+    segment_size_bytes: int,
+    custody_res: CustodyVerificationResult,
+    acquired_entries: list[dict[str, Any]],
+    require_trusted_chain: bool,
+) -> tuple[bool, list[str]]:
+    """Verify per-evidence binding between `evidence_items`, `evidence_segments`, and `EVIDENCE_ACQUIRED`.
+
+    Returns `(authenticated_custody, mismatches)`:
+    - Always requires `evidence_items` and `evidence_segments` to agree on SHA-256, BLAKE2b, and size.
+    - Always requires a matching `EVIDENCE_ACQUIRED` custody entry for the exact `evidence_id` whose
+      `sha256`, `blake2b`, and `size_bytes` match both `evidence_items` and `evidence_segments`.
+    - Sets `authenticated_custody = True` ONLY when the custody chain is `STATUS_VALID_AND_TRUSTED`
+      (`valid=True`, `trusted_signer=True`) AND all per-evidence binding checks pass.
+    - When `require_trusted_chain` is True (`MIGRATED_RAW_CUSTODY_MATCHED`), any non-trusted chain
+      also appends a mismatch. When `require_trusted_chain` is False (`ACQUISITION_CUSTODY_SIGNED`),
+      a self-consistent `VALID_UNTRUSTED_KEY` chain leaves `authenticated_custody = False` without
+      failing physical-only verification, while an invalid/tampered chain or missing/mismatched
+      `EVIDENCE_ACQUIRED` event always appends a mismatch and blocks `authenticated_custody = True`.
+    """
+    mismatches: list[str] = []
+
+    if (
+        item_sha256 != segment_sha256
+        or item_blake2b != segment_blake2b
+        or item_size_bytes != segment_size_bytes
+    ):
+        mismatches.append(
+            f"evidence_items and evidence_segments metadata disagree for {evidence_id!r}"
+        )
+
+    chain_trusted = bool(
+        custody_res.valid
+        and custody_res.trusted_signer
+        and custody_res.status == STATUS_VALID_AND_TRUSTED
+    )
+    if require_trusted_chain and not chain_trusted:
+        mismatches.append(
+            f"Custody chain failed trusted authentication (status={custody_res.status})"
+        )
+    elif not custody_res.valid:
+        mismatches.append(
+            f"Custody chain failed integrity verification (status={custody_res.status})"
+        )
+
+    if not acquired_entries:
+        mismatches.append(
+            f"Missing signed EVIDENCE_ACQUIRED custody entry for evidence_id {evidence_id!r}"
+        )
+    else:
+        details = acquired_entries[-1].get("details", {})
+        c_sha = str(details.get("sha256", ""))
+        c_b2b = str(details.get("blake2b", ""))
+        c_size_raw = details.get("size_bytes")
+        try:
+            c_size = int(c_size_raw) if c_size_raw is not None else -1
+        except (TypeError, ValueError):
+            c_size = -1
+
+        if c_sha != item_sha256 or c_sha != segment_sha256:
+            mismatches.append(
+                f"EVIDENCE_ACQUIRED sha256 mismatch for {evidence_id!r}"
+            )
+        if c_b2b != item_blake2b or c_b2b != segment_blake2b:
+            mismatches.append(
+                f"EVIDENCE_ACQUIRED blake2b mismatch for {evidence_id!r}"
+            )
+        if c_size != item_size_bytes or c_size != segment_size_bytes:
+            mismatches.append(
+                f"EVIDENCE_ACQUIRED size_bytes mismatch for {evidence_id!r}"
+            )
+
+    authenticated_custody = bool(chain_trusted and len(mismatches) == 0)
+    return authenticated_custody, mismatches
+
+
 # ---- Physical-File Verification for Migrated Raw Evidence -------------------
 
 
@@ -1515,13 +1606,22 @@ def verify_migrated_raw_evidence(
     update_db: bool = True,
     chunk_size: int = DEFAULT_CHUNK_SIZE,
 ) -> list[PhysicalVerificationItemResult]:
-    """Verify physical files on disk for migrated raw evidence rows in Schema v3.
+    """Internal/offline migration-layer physical-file verification utility for raw evidence in Schema v3.
 
+    Auditability Classification (F2):
+    - Strictly an **internal/offline migration utility** — NOT a separately journaled examiner
+      verification. It never appends to or rewrites `custody_journal` or `custody_checkpoints`
+      (`journaled_in_custody=False`, `verification_kind="INTERNAL_MIGRATION_PHYSICAL_CHECK"`).
+    - For an auditable examiner operation appended to the signed custody chain with an Ed25519
+      checkpoint, use `vestara.evidence.verify.verify_evidence_image()` (`vestara evidence verify`).
+
+    Verification Rules:
     - Opens every evidence file via `open_evidence_file_safe()` (descriptor-relative,
       symlink-safe, `fstat()` verified) and hashes directly through the open descriptor.
-    - For `MIGRATED_RAW_CUSTODY_MATCHED` segments, re-verifies the Ed25519 custody chain
-      with trusted-key evaluation and cross-checks `evidence_segments` against the signed
-      `EVIDENCE_ACQUIRED` custody entry's top-level `sha256`, `blake2b`, and `size_bytes`.
+      Does not make inode contents immutable against concurrent same-UID/privileged writers (F3).
+    - For `MIGRATED_RAW_CUSTODY_MATCHED` and `ACQUISITION_CUSTODY_SIGNED` segments, verifies
+      per-evidence binding against a matching `EVIDENCE_ACQUIRED` custody entry (SHA-256,
+      BLAKE2b, and size_bytes compared against both `evidence_items` and `evidence_segments`).
     - For `MIGRATED_RAW_DB_ONLY_UNVERIFIED` segments, verifies against the recorded DB
       digests and **never** promotes `provenance_source` to `MIGRATED_RAW_CUSTODY_MATCHED`
       or `verification_status` to `VERIFIED_OK` (uses `VERIFIED_DB_ONLY` on match).
@@ -1553,18 +1653,14 @@ def verify_migrated_raw_evidence(
             trusted_pubkey=trusted_pubkey,
             trust_store=effective_trust_store,
         )
-        custody_authenticated = bool(
-            custody_res.valid
-            and custody_res.trusted_signer
-            and custody_res.status == STATUS_VALID_AND_TRUSTED
-        )
         acquired_by_id, _ = _build_custody_index(conn)
 
         params: tuple[Any, ...]
         if evidence_id is not None:
             query = (
                 "SELECT s.*, e.verification_status AS item_status, "
-                "e.verified_at AS item_verified_at, e.e01_metadata_json "
+                "e.verified_at AS item_verified_at, e.e01_metadata_json, "
+                "e.sha256 AS item_sha256, e.blake2b AS item_blake2b, e.size_bytes AS item_size_bytes "
                 "FROM evidence_segments s "
                 "JOIN evidence_items e ON e.evidence_id = s.evidence_id "
                 "WHERE e.image_format = 'raw' AND s.evidence_id = ? "
@@ -1574,7 +1670,8 @@ def verify_migrated_raw_evidence(
         else:
             query = (
                 "SELECT s.*, e.verification_status AS item_status, "
-                "e.verified_at AS item_verified_at, e.e01_metadata_json "
+                "e.verified_at AS item_verified_at, e.e01_metadata_json, "
+                "e.sha256 AS item_sha256, e.blake2b AS item_blake2b, e.size_bytes AS item_size_bytes "
                 "FROM evidence_segments s "
                 "JOIN evidence_items e ON e.evidence_id = s.evidence_id "
                 "WHERE e.image_format = 'raw' "
@@ -1597,33 +1694,35 @@ def verify_migrated_raw_evidence(
                 exp_size = int(row["size_bytes"])
                 exp_sha256 = str(row["sha256"])
                 exp_blake2b = str(row["blake2b"])
+                item_size = int(row["item_size_bytes"])
+                item_sha256 = str(row["item_sha256"])
+                item_blake2b = str(row["item_blake2b"])
                 mismatches: list[str] = []
 
-                # Stage 2 cross-check for custody-matched segments
+                # Stage 2 per-evidence custody binding check (F1: applies to BOTH migrated-custody & acquisition-signed)
                 auth_custody_for_item = False
-                if provenance == PROVENANCE_MIGRATED_CUSTODY_MATCHED:
-                    if not custody_authenticated:
-                        mismatches.append(
-                            f"Custody chain failed trusted authentication (status={custody_res.status})"
-                        )
-                    else:
-                        acq_list = acquired_by_id.get(ev_id, [])
-                        if not acq_list:
-                            mismatches.append(
-                                "Missing signed EVIDENCE_ACQUIRED custody entry for custody-matched segment"
-                            )
-                        else:
-                            d = acq_list[-1]["details"]
-                            if (
-                                str(d.get("sha256", "")) != exp_sha256
-                                or str(d.get("blake2b", "")) != exp_blake2b
-                                or int(d.get("size_bytes", -1)) != exp_size
-                            ):
-                                mismatches.append(
-                                    "evidence_segments digests do not match authenticated EVIDENCE_ACQUIRED custody record"
-                                )
-                            else:
-                                auth_custody_for_item = True
+                if provenance in (PROVENANCE_MIGRATED_CUSTODY_MATCHED, PROVENANCE_ACQUISITION_SIGNED):
+                    auth_custody_for_item, binding_mismatches = verify_acquired_custody_binding(
+                        evidence_id=ev_id,
+                        item_sha256=item_sha256,
+                        item_blake2b=item_blake2b,
+                        item_size_bytes=item_size,
+                        segment_sha256=exp_sha256,
+                        segment_blake2b=exp_blake2b,
+                        segment_size_bytes=exp_size,
+                        custody_res=custody_res,
+                        acquired_entries=acquired_by_id.get(ev_id, []),
+                        require_trusted_chain=(provenance == PROVENANCE_MIGRATED_CUSTODY_MATCHED),
+                    )
+                    mismatches.extend(binding_mismatches)
+                elif (
+                    item_sha256 != exp_sha256
+                    or item_blake2b != exp_blake2b
+                    or item_size != exp_size
+                ):
+                    mismatches.append(
+                        f"evidence_items and evidence_segments metadata disagree for {ev_id!r}"
+                    )
 
                 # Parse relpath strictly beneath evidence/
                 actual_size: int | None = None
@@ -1668,15 +1767,15 @@ def verify_migrated_raw_evidence(
                 if not passed:
                     new_status = STATUS_MISSING_ON_DISK if missing_file else STATUS_TAMPER_DETECTED
                     ver_summary = SUMMARY_FAILED_MISSING if missing_file else SUMMARY_FAILED_TAMPER
+                    auth_custody_for_item = False
                 elif provenance == PROVENANCE_MIGRATED_CUSTODY_MATCHED and auth_custody_for_item:
                     new_status = STATUS_VERIFIED_OK
                     ver_summary = SUMMARY_PHYSICAL_WITH_CUSTODY
                 elif provenance == PROVENANCE_ACQUISITION_SIGNED:
                     new_status = STATUS_VERIFIED_OK
-                    auth_custody_for_item = custody_authenticated
                     ver_summary = (
                         SUMMARY_PHYSICAL_WITH_CUSTODY
-                        if custody_authenticated
+                        if auth_custody_for_item
                         else SUMMARY_PHYSICAL_WITHOUT_CUSTODY
                     )
                 else:
@@ -1696,6 +1795,8 @@ def verify_migrated_raw_evidence(
                     )
                     meta_obj = _parse_metadata_json(row["e01_metadata_json"])
                     meta_obj["last_physical_verify"] = {
+                        "verification_kind": "INTERNAL_MIGRATION_PHYSICAL_CHECK",
+                        "journaled_in_custody": False,
                         "verified_at": verified_at,
                         "passed": passed,
                         "verification_status": new_status,
