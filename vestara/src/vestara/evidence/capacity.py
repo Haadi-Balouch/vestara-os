@@ -137,7 +137,7 @@ class CapacityEstimateRequest:
     media_size_bytes: int
     max_segment_bytes: int = DEFAULT_SEGMENT_BYTES
     bytes_per_sector: int = DEFAULT_BYTES_PER_SECTOR
-    sectors_per_chunk: int = DEFAULT_SECTORS_PER_CHUNK
+    sectors_per_chunk: int | None = None
     error_policy: str = "abort"
     max_error_ranges: int = DEFAULT_MAX_ERROR_RANGES
     fs_block_size_bytes: int = MIN_FS_BLOCK_BYTES
@@ -304,7 +304,6 @@ def estimate_e01_capacity(request: CapacityEstimateRequest) -> CapacityEstimate:
     media_size = _require_strict_int(request.media_size_bytes, "media_size_bytes")
     max_segment = _require_strict_int(request.max_segment_bytes, "max_segment_bytes")
     bytes_per_sector = _require_strict_int(request.bytes_per_sector, "bytes_per_sector")
-    sectors_per_chunk = _require_strict_int(request.sectors_per_chunk, "sectors_per_chunk")
     max_error_ranges = _require_strict_int(request.max_error_ranges, "max_error_ranges")
     fs_block_size = _require_strict_int(request.fs_block_size_bytes, "fs_block_size_bytes")
 
@@ -319,9 +318,26 @@ def estimate_e01_capacity(request: CapacityEstimateRequest) -> CapacityEstimate:
         raise CapacityPlanningError(
             f"bytes_per_sector must be a power of two >= 512 (got {bytes_per_sector})"
         )
-    if sectors_per_chunk < 1:
+    if bytes_per_sector > CALIBRATED_CHUNK_BYTES or (CALIBRATED_CHUNK_BYTES % bytes_per_sector) != 0:
         raise CapacityPlanningError(
-            f"sectors_per_chunk must be >= 1 (got {sectors_per_chunk})"
+            f"bytes_per_sector ({bytes_per_sector}) is incompatible with the Revision 2.4 "
+            f"32,768-byte chunk capacity model"
+        )
+    if request.sectors_per_chunk is None:
+        sectors_per_chunk = CALIBRATED_CHUNK_BYTES // bytes_per_sector
+    else:
+        sectors_per_chunk = _require_strict_int(request.sectors_per_chunk, "sectors_per_chunk")
+        if sectors_per_chunk < 1:
+            raise CapacityPlanningError(
+                f"sectors_per_chunk must be >= 1 (got {sectors_per_chunk})"
+            )
+    chunk_size_bytes = bytes_per_sector * sectors_per_chunk
+    if chunk_size_bytes != CALIBRATED_CHUNK_BYTES:
+        raise CapacityPlanningError(
+            f"Unsupported chunk geometry: bytes_per_sector ({bytes_per_sector}) * "
+            f"sectors_per_chunk ({sectors_per_chunk}) = {chunk_size_bytes} bytes; "
+            f"the authorized Revision 2.4 capacity formula requires {CALIBRATED_CHUNK_BYTES}-byte "
+            f"chunks (e.g. 512 B x 64 or 4,096 B x 8)."
         )
     if not isinstance(request.error_policy, str) or request.error_policy not in SUPPORTED_ERROR_POLICIES:
         raise CapacityPlanningError(
@@ -365,15 +381,12 @@ def estimate_e01_capacity(request: CapacityEstimateRequest) -> CapacityEstimate:
             f"at {bytes_per_sector}-byte sectors)"
         )
 
-    chunk_size_bytes = bytes_per_sector * sectors_per_chunk
-    chunk_stride_bytes = chunk_size_bytes + CHUNK_OVERHEAD_BYTES  # 32,832 when chunk_size == 32,768
-
-    # Verbatim Revision 2.4 Section 9.2 equations:
-    # C = max(1, ceil(S / chunk_size_bytes))
-    estimated_chunk_count = max(1, _ceil_div(media_size, chunk_size_bytes))
-    # N_chunks_min(M) = max(1, floor((M - 65,536) / chunk_stride_bytes))
+    # Exact authorized Revision 2.4 Section 9.2 equations (32,768-byte chunks, 32,832-byte stride):
+    # C = max(1, ceil(S / 32,768))
+    estimated_chunk_count = max(1, _ceil_div(media_size, CALIBRATED_CHUNK_BYTES))
+    # N_chunks_min(M) = max(1, floor((M - 65,536) / 32,832))
     min_chunks_per_segment = max(
-        1, (max_segment - SEGMENT_OVERHEAD_BYTES) // chunk_stride_bytes
+        1, (max_segment - SEGMENT_OVERHEAD_BYTES) // MIN_CHUNK_STRIDE_BYTES
     )
     # N_seg_est = ceil(C / N_chunks_min(M)) + 1  (conservative estimate, NOT exact libewf count)
     estimated_segment_count = _ceil_div(estimated_chunk_count, min_chunks_per_segment) + 1
@@ -531,7 +544,7 @@ def check_destination_capacity(
     media_size_bytes: int,
     max_segment_bytes: int = DEFAULT_SEGMENT_BYTES,
     bytes_per_sector: int = DEFAULT_BYTES_PER_SECTOR,
-    sectors_per_chunk: int = DEFAULT_SECTORS_PER_CHUNK,
+    sectors_per_chunk: int | None = None,
     error_policy: str = "abort",
     max_error_ranges: int = DEFAULT_MAX_ERROR_RANGES,
     allow_volatile_destination: bool = False,

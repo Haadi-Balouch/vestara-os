@@ -9,6 +9,7 @@ from __future__ import annotations
 import errno
 import os
 from pathlib import Path
+import shutil
 import stat as stat_mod
 import sys
 import tempfile
@@ -1165,6 +1166,375 @@ class TestTopologyMountsSwapsAndCollision(unittest.TestCase):
             )
             self.assertEqual(res.status, CollisionStatus.INCONCLUSIVE)
             self.assertFalse(res.complete_backing_enumeration)
+
+    def test_17_r1_diskseq_unsupported_or_unavailable_to_available_transition(self) -> None:
+        base_ioctls = {
+            BLKGETSIZE64_IOCTL: 8 * 1024 * 1024,
+            BLKSSZGET_IOCTL: 512,
+            BLKPBSZGET_IOCTL: 512,
+        }
+        for init_err, expected_status in (
+            (errno.ENOTTY, DiskSeqStatus.UNSUPPORTED),
+            (errno.EACCES, DiskSeqStatus.UNAVAILABLE),
+        ):
+            with self.subTest(init_errno=init_err):
+                def _before_ioctl(_fd: int, req: int, ec: int = init_err) -> int:
+                    if req == BLKGETDISKSEQ_IOCTL:
+                        raise OSError(ec, "missing diskseq")
+                    return base_ioctls[req]
+
+                before = capture_source_identity(
+                    20,
+                    "/dev/sdd",
+                    allow_missing_diskseq=True,
+                    ioctl_fn=_before_ioctl,
+                    fstat_fn=lambda _fd: _blk_stat(8, 48),
+                )
+                self.assertEqual(before.diskseq_status, expected_status)
+                self.assertEqual(before.assurance_level, IdentityAssuranceLevel.DEGRADED_NO_DISKSEQ)
+
+                after_ioctls = {**base_ioctls, BLKGETDISKSEQ_IOCTL: 55}
+                ver = verify_source_identity_unchanged(
+                    before,
+                    20,
+                    allow_missing_diskseq=True,
+                    ioctl_fn=lambda _fd, req: after_ioctls[req],
+                    fstat_fn=lambda _fd: _blk_stat(8, 48),
+                )
+                # All checkable fields matched, yet diskseq_verified MUST remain False & DEGRADED_NO_DISKSEQ
+                self.assertTrue(ver.matched)
+                self.assertFalse(ver.diskseq_verified)
+                self.assertEqual(ver.assurance_level, IdentityAssuranceLevel.DEGRADED_NO_DISKSEQ)
+                self.assertEqual(ver.mismatches, ())
+
+                # Strict require_source_identity_unchanged without opt-in STILL rejects!
+                with self.assertRaises(SourceIdentityError):
+                    require_source_identity_unchanged(
+                        before,
+                        20,
+                        allow_missing_diskseq=False,
+                        ioctl_fn=lambda _fd, req: after_ioctls[req],
+                        fstat_fn=lambda _fd: _blk_stat(8, 48),
+                    )
+
+    def test_18_r3_r4_literal_posix_backslash_mountpoint_and_swapfile_overlap(self) -> None:
+        # Source /dev/sda2 mounted at literal POSIX path /mnt/dir\1 (encoded as \134 in mountinfo & swaps).
+        # Replacing '\' with '/' would mis-route /mnt/dir\1/swapfile to '/' (/dev/sdb1) and HIDE the overlap!
+        self.sysfs.add_disk("sda", 8, 0)
+        self.sysfs.add_partition("sda", "sda2", 8, 2)
+        self.sysfs.add_disk("sdb", 8, 16)
+        self.sysfs.add_partition("sdb", "sdb1", 8, 17)
+
+        self._write_mountinfo([
+            r"10 1 8:17 / / rw,relatime - ext4 /dev/sdb1 rw",
+            r"11 10 8:2 / /mnt/dir\1341 ro,relatime - ext4 /dev/sda2 ro",
+        ])
+        entries = parse_mountinfo(self.mountinfo)
+        self.assertEqual(entries[1].mount_point, "/mnt/dir\\1")
+
+        # Direct find_mount_for_path MUST match mount_id=11 (/mnt/dir\1), NOT mount_id=10 (/)
+        matched = find_mount_for_path("/mnt/dir\\1/swapfile", entries)
+        assert matched is not None
+        self.assertEqual(matched.mount_id, 11)
+        self.assertEqual(matched.mount_point, "/mnt/dir\\1")
+
+        # Swapfile at /mnt/dir\1/swapfile MUST be detected on sda2 and rejected!
+        self.swaps.write_text(
+            "Filename\tType\tSize\tUsed\tPriority\n"
+            r"/mnt/dir\1341/swapfile	file	1024	0	-2" + "\n",
+            encoding="utf-8",
+        )
+        dev_map = {
+            "/dev/sda": _blk_stat(8, 0),
+            "/dev/sda2": _blk_stat(8, 2),
+            "/dev/sdb1": _blk_stat(8, 17),
+        }
+        def _stat_fn(p: str) -> SimpleNamespace:
+            if p in dev_map:
+                return dev_map[p]
+            raise FileNotFoundError(errno.ENOENT, "Not accessible", p)
+
+        rep = inspect_device_holders_and_mounts(
+            "/dev/sda",
+            sysfs_root=self.sysfs_root,
+            proc_mountinfo_path=self.mountinfo,
+            proc_swaps_path=self.swaps,
+            allow_readonly_mounts=True,
+            stat_fn=_stat_fn,
+            lstat_fn=_stat_fn,
+        )
+        self.assertFalse(rep.is_safe_for_acquisition)
+        self.assertEqual(len(rep.swap_conflicts), 1)
+        self.assertEqual(rep.swap_conflicts[0].backing_mount_point, "/mnt/dir\\1")
+
+        with self.assertRaises(ActiveMountOrSwapError) as ctx:
+            require_no_active_mounts_or_swap(
+                "/dev/sda",
+                sysfs_root=self.sysfs_root,
+                proc_mountinfo_path=self.mountinfo,
+                proc_swaps_path=self.swaps,
+                allow_readonly_mounts=True,
+                stat_fn=_stat_fn,
+                lstat_fn=_stat_fn,
+            )
+        self.assertIn(r"/mnt/dir\1341/swapfile", str(ctx.exception))
+
+    def test_19_r2_r10_r13_missing_malformed_and_dangling_relation_directories(self) -> None:
+        self._write_mountinfo(["10 1 8:99 / / rw - ext4 /dev/sdz1 rw"])
+        dev_map = {"/dev/sda": _blk_stat(8, 0), "/dev/sda1": _blk_stat(8, 1), "/dev/sdz1": _blk_stat(8, 99)}
+
+        # 1. Missing holders/ on whole disk -> SysfsInspectionError
+        s1 = self.tmp_path / "sys_no_holders"
+        b1 = _SyntheticSysfs(s1)
+        d1 = b1.add_disk("sda", 8, 0)
+        shutil.rmtree(d1 / "holders")
+        with self.assertRaises(SysfsInspectionError):
+            inspect_device_holders_and_mounts(
+                "/dev/sda", sysfs_root=s1, proc_mountinfo_path=self.mountinfo,
+                proc_swaps_path=self.swaps, stat_fn=lambda p: dev_map[p],
+            )
+
+        # 2. Missing slaves/ on whole disk -> SysfsInspectionError
+        s2 = self.tmp_path / "sys_no_slaves"
+        b2 = _SyntheticSysfs(s2)
+        d2 = b2.add_disk("sda", 8, 0)
+        shutil.rmtree(d2 / "slaves")
+        with self.assertRaises(SysfsInspectionError):
+            inspect_device_holders_and_mounts(
+                "/dev/sda", sysfs_root=s2, proc_mountinfo_path=self.mountinfo,
+                proc_swaps_path=self.swaps, stat_fn=lambda p: dev_map[p],
+            )
+
+        # 3. Missing holders/ on partition -> SysfsInspectionError
+        s3 = self.tmp_path / "sys_part_no_holders"
+        b3 = _SyntheticSysfs(s3)
+        b3.add_disk("sda", 8, 0)
+        p3 = b3.add_partition("sda", "sda1", 8, 1)
+        shutil.rmtree(p3 / "holders")
+        with self.assertRaises(SysfsInspectionError):
+            inspect_device_holders_and_mounts(
+                "/dev/sda1", sysfs_root=s3, proc_mountinfo_path=self.mountinfo,
+                proc_swaps_path=self.swaps, stat_fn=lambda p: dev_map[p],
+            )
+
+        # 4. Partition legitimately omitting slaves/ (matching real Linux kernel sysfs) -> succeeds
+        s4 = self.tmp_path / "sys_part_no_slaves_ok"
+        b4 = _SyntheticSysfs(s4)
+        b4.add_disk("sda", 8, 0)
+        p4 = b4.add_partition("sda", "sda1", 8, 1)
+        shutil.rmtree(p4 / "slaves")
+        rep_ok = inspect_device_holders_and_mounts(
+            "/dev/sda1", sysfs_root=s4, proc_mountinfo_path=self.mountinfo,
+            proc_swaps_path=self.swaps, stat_fn=lambda p: dev_map[p],
+        )
+        self.assertTrue(rep_ok.is_safe_for_acquisition)
+
+        # 5. Non-directory regular file in place of holders/ or slaves/ -> SysfsInspectionError
+        for rel_name in ("holders", "slaves"):
+            s5 = self.tmp_path / f"sys_file_{rel_name}"
+            b5 = _SyntheticSysfs(s5)
+            d5 = b5.add_disk("sda", 8, 0)
+            shutil.rmtree(d5 / rel_name)
+            (d5 / rel_name).write_text("not_a_dir\n", encoding="utf-8")
+            with self.assertRaises(SysfsInspectionError):
+                inspect_device_holders_and_mounts(
+                    "/dev/sda", sysfs_root=s5, proc_mountinfo_path=self.mountinfo,
+                    proc_swaps_path=self.swaps, stat_fn=lambda p: dev_map[p],
+                )
+
+        # 6. Dangling relation-directory symlink (when symlinks supported; always runs on Linux)
+        s6 = self.tmp_path / "sys_dangling_holders"
+        b6 = _SyntheticSysfs(s6)
+        d6 = b6.add_disk("sda", 8, 0)
+        shutil.rmtree(d6 / "holders")
+        try:
+            os.symlink(str(s6 / "nonexistent_target"), d6 / "holders")
+            can_sym = True
+        except OSError:
+            can_sym = False
+        if can_sym:
+            with self.assertRaises(SysfsInspectionError):
+                inspect_device_holders_and_mounts(
+                    "/dev/sda", sysfs_root=s6, proc_mountinfo_path=self.mountinfo,
+                    proc_swaps_path=self.swaps, stat_fn=lambda p: dev_map[p],
+                )
+
+    def test_20_r15_btrfs_fail_closed_uuid_uniqueness_and_incomplete_known_collision(self) -> None:
+        def _make_base_sys(name: str) -> tuple[Path, _SyntheticSysfs]:
+            r = self.tmp_path / name
+            s = _SyntheticSysfs(r)
+            s.add_disk("sda", 8, 0)
+            s.add_partition("sda", "sda2", 8, 2)
+            s.add_disk("sdb", 8, 16)
+            s.add_partition("sdb", "sdb1", 8, 17)
+            s.add_disk("sdc", 8, 32)
+            s.add_partition("sdc", "sdc1", 8, 33)
+            return r, s
+
+        dev_map = {
+            "/dev/sda": _blk_stat(8, 0),
+            "/dev/sda2": _blk_stat(8, 2),
+            "/dev/sdb1": _blk_stat(8, 17),
+            "/dev/sdc1": _blk_stat(8, 33),
+        }
+        self._write_mountinfo(["70 1 8:17 / / rw - ext4 /dev/sdb1 rw"])
+        r0, _ = _make_base_sys("sys_src0")
+        src_rep = inspect_device_holders_and_mounts(
+            "/dev/sda", sysfs_root=r0, proc_mountinfo_path=self.mountinfo,
+            proc_swaps_path=self.swaps, stat_fn=lambda p: dev_map[p],
+        )
+
+        self._write_mountinfo(["72 1 0:41 / /mnt/btrfs rw - btrfs /dev/sdb1 rw"])
+
+        def _check(sys_root: Path):
+            return check_source_destination_collision(
+                src_rep,
+                "/mnt/btrfs",
+                sysfs_root=sys_root,
+                proc_mountinfo_path=self.mountinfo,
+                stat_fn=lambda p: dev_map[p],
+                open_dir_fn=lambda _p, _f: 55,
+                close_dir_fn=lambda _fd: None,
+                fstat_fn=lambda _fd: _dir_stat(0, 41, 801),
+                path_stat_fn=lambda _p: _dir_stat(0, 41, 801),
+                mount_id_fn=lambda _fd: (72, 0, 41, 801),
+                fd_path_fn=lambda _fd: "/mnt/btrfs",
+                realpath_fn=lambda p: p,
+            )
+
+        # 1. Accessible matching UUID-A + candidate UUID-B missing devices/ -> INCONCLUSIVE
+        r1, s1 = _make_base_sys("sys_btrfs_missing_cand")
+        s1.add_btrfs_fs("aaaa-1111", ["sdb1", "sdc1"])
+        (r1 / "fs" / "btrfs" / "bbbb-2222").mkdir(parents=True)  # missing devices/
+        res1 = _check(r1)
+        self.assertEqual(res1.status, CollisionStatus.INCONCLUSIVE)
+        self.assertFalse(res1.complete_backing_enumeration)
+
+        # 2. Accessible matching UUID-A + candidate UUID-B with unresolved member -> INCONCLUSIVE
+        r2, s2 = _make_base_sys("sys_btrfs_unres_cand")
+        s2.add_btrfs_fs("aaaa-1111", ["sdb1", "sdc1"])
+        s2.add_btrfs_fs("bbbb-2222", ["ghost_dev"])
+        res2 = _check(r2)
+        self.assertEqual(res2.status, CollisionStatus.INCONCLUSIVE)
+        self.assertFalse(res2.complete_backing_enumeration)
+
+        # 3. Duplicate matching UUIDs both referencing sdb1 -> INCONCLUSIVE
+        r3, s3 = _make_base_sys("sys_btrfs_dup_uuid")
+        s3.add_btrfs_fs("aaaa-1111", ["sdb1", "sdc1"])
+        s3.add_btrfs_fs("bbbb-2222", ["sdb1"])
+        res3 = _check(r3)
+        self.assertEqual(res3.status, CollisionStatus.INCONCLUSIVE)
+        self.assertFalse(res3.complete_backing_enumeration)
+
+        # 4. Incomplete btrfs enumeration that ALSO reveals known source overlap (sda2) -> COLLISION (NOT INCONCLUSIVE!)
+        r4, s4 = _make_base_sys("sys_btrfs_inc_with_overlap")
+        s4.add_btrfs_fs("aaaa-1111", ["sdb1", "sda2", "missing_third_member"])
+        res4 = _check(r4)
+        self.assertEqual(res4.status, CollisionStatus.COLLISION)
+        self.assertFalse(res4.complete_backing_enumeration)
+        self.assertIn(("sda2", 8, 2), res4.overlapping_devices)
+
+    def test_21_r15_external_logdev_rtdev_journal_dev_and_journal_path_ok_and_collision(self) -> None:
+        self.sysfs.add_disk("sda", 8, 0)
+        self.sysfs.add_partition("sda", "sda2", 8, 2)
+        self.sysfs.add_disk("sdb", 8, 16)
+        self.sysfs.add_partition("sdb", "sdb1", 8, 17)
+        self.sysfs.add_disk("sdc", 8, 32)
+        self.sysfs.add_partition("sdc", "sdc1", 8, 33)
+        self.sysfs.add_partition("sdc", "sdc2", 8, 34)
+        self.sysfs.add_partition("sdc", "sdc3", 8, 35)
+        self.sysfs.add_partition("sdc", "sdc4", 8, 36)
+
+        dev_map = {
+            "/dev/sda": _blk_stat(8, 0),
+            "/dev/sda2": _blk_stat(8, 2),
+            "/dev/sdb1": _blk_stat(8, 17),
+            "/dev/sdc1": _blk_stat(8, 33),
+            "/dev/sdc2": _blk_stat(8, 34),
+            "/dev/sdc3": _blk_stat(8, 35),
+            "/dev/sdc4": _blk_stat(8, 36),
+        }
+        self._write_mountinfo(["80 1 8:17 / / rw - ext4 /dev/sdb1 rw"])
+        src_rep = inspect_device_holders_and_mounts(
+            "/dev/sda",
+            sysfs_root=self.sysfs_root,
+            proc_mountinfo_path=self.mountinfo,
+            proc_swaps_path=self.swaps,
+            stat_fn=lambda p: dev_map[p],
+        )
+
+        sdc4_dev_hex = hex(encode_dev_major_minor(8, 36))
+        sda2_dev_hex = hex(encode_dev_major_minor(8, 2))
+
+        # Successful resolution (unrelated external devices on sdc) -> NO_COLLISION & complete
+        ok_cases = [
+            ("logdev", "xfs", f"rw,logdev=/dev/sdc1", ("sdc1", 8, 33)),
+            ("rtdev", "xfs", f"rw,rtdev=/dev/sdc2", ("sdc2", 8, 34)),
+            ("journal_path", "ext4", f"rw,journal_path=/dev/sdc3", ("sdc3", 8, 35)),
+            ("journal_dev", "ext4", f"rw,journal_dev={sdc4_dev_hex}", ("sdc4", 8, 36)),
+        ]
+        for label, fs_type, super_opts, expected_ext in ok_cases:
+            with self.subTest(mode="no_collision", opt=label):
+                self._write_mountinfo([f"81 1 8:17 / /mnt/ext_ok rw - {fs_type} /dev/sdb1 {super_opts}"])
+                res = require_no_source_destination_collision(
+                    src_rep,
+                    "/mnt/ext_ok",
+                    sysfs_root=self.sysfs_root,
+                    proc_mountinfo_path=self.mountinfo,
+                    stat_fn=lambda p: dev_map[p],
+                    open_dir_fn=lambda _p, _f: 60,
+                    close_dir_fn=lambda _fd: None,
+                    fstat_fn=lambda _fd: _dir_stat(8, 17, 900),
+                    path_stat_fn=lambda _p: _dir_stat(8, 17, 900),
+                    mount_id_fn=lambda _fd: (81, 8, 17, 900),
+                    fd_path_fn=lambda _fd: "/mnt/ext_ok",
+                    realpath_fn=lambda p: p,
+                )
+                self.assertEqual(res.status, CollisionStatus.NO_COLLISION)
+                self.assertTrue(res.complete_backing_enumeration)
+                self.assertIn(expected_ext, res.destination_backing_devices)
+
+        # Collision detection (external device resides on source disk sda2!) -> COLLISION
+        hit_cases = [
+            ("logdev", "xfs", "rw,logdev=/dev/sda2"),
+            ("rtdev", "xfs", "rw,rtdev=/dev/sda2"),
+            ("journal_path", "ext4", "rw,journal_path=/dev/sda2"),
+            ("journal_dev", "ext4", f"rw,journal_dev={sda2_dev_hex}"),
+        ]
+        for label, fs_type, super_opts in hit_cases:
+            with self.subTest(mode="collision", opt=label):
+                self._write_mountinfo([f"82 1 8:17 / /mnt/ext_hit rw - {fs_type} /dev/sdb1 {super_opts}"])
+                res = check_source_destination_collision(
+                    src_rep,
+                    "/mnt/ext_hit",
+                    sysfs_root=self.sysfs_root,
+                    proc_mountinfo_path=self.mountinfo,
+                    stat_fn=lambda p: dev_map[p],
+                    open_dir_fn=lambda _p, _f: 61,
+                    close_dir_fn=lambda _fd: None,
+                    fstat_fn=lambda _fd: _dir_stat(8, 17, 901),
+                    path_stat_fn=lambda _p: _dir_stat(8, 17, 901),
+                    mount_id_fn=lambda _fd: (82, 8, 17, 901),
+                    fd_path_fn=lambda _fd: "/mnt/ext_hit",
+                    realpath_fn=lambda p: p,
+                )
+                self.assertEqual(res.status, CollisionStatus.COLLISION)
+                self.assertIn(("sda2", 8, 2), res.overlapping_devices)
+                with self.assertRaises(SourceDestinationCollisionError):
+                    require_no_source_destination_collision(
+                        src_rep,
+                        "/mnt/ext_hit",
+                        sysfs_root=self.sysfs_root,
+                        proc_mountinfo_path=self.mountinfo,
+                        stat_fn=lambda p: dev_map[p],
+                        open_dir_fn=lambda _p, _f: 61,
+                        close_dir_fn=lambda _fd: None,
+                        fstat_fn=lambda _fd: _dir_stat(8, 17, 901),
+                        path_stat_fn=lambda _p: _dir_stat(8, 17, 901),
+                        mount_id_fn=lambda _fd: (82, 8, 17, 901),
+                        fd_path_fn=lambda _fd: "/mnt/ext_hit",
+                        realpath_fn=lambda p: p,
+                    )
 
 
 class TestLinuxNativeUnprivilegedIntegration(unittest.TestCase):

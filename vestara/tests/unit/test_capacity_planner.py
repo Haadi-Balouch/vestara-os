@@ -278,6 +278,72 @@ class TestCapacityFormulaAndBoundaries(unittest.TestCase):
             with self.assertRaises(CapacityPlanningError):
                 estimate_e01_capacity(CapacityEstimateRequest(media_size_bytes=bad_size))  # type: ignore[arg-type]
 
+    def test_09_r6_exact_formula_512_vs_4096_sectors_and_non_32kib_chunk_rejection(self) -> None:
+        # 1. 512 B x 64 = 32,768 B (default calibrated envelope)
+        est_512 = estimate_e01_capacity(
+            CapacityEstimateRequest(
+                media_size_bytes=8 * 1024 * 1024,
+                max_segment_bytes=MIN_SEGMENT_BYTES,
+                bytes_per_sector=512,
+                error_policy="zero-continue",
+                max_error_ranges=100_000,
+                fs_block_size_bytes=4096,
+                destination_fs_type="ext4",
+            )
+        )
+        self.assertEqual(est_512.sectors_per_chunk, 64)
+        self.assertEqual(est_512.chunk_size_bytes, 32_768)
+        self.assertEqual(est_512.estimated_chunk_count, 256)
+        self.assertEqual(est_512.min_chunks_per_segment, 29)
+        self.assertEqual(est_512.estimated_segment_count, 10)
+        self.assertEqual(est_512.total_media_sectors, 16_384)
+        self.assertEqual(est_512.bounded_error_ranges, 8_192)
+        self.assertTrue(est_512.within_calibrated_envelope)
+
+        # 2. 4,096 B x 8 = 32,768 B (exact Revision 2.4 32 KiB chunk formula + true 4,096 B sector count!)
+        for explicit_spc in (None, 8):
+            with self.subTest(sectors_per_chunk=explicit_spc):
+                est_4k = estimate_e01_capacity(
+                    CapacityEstimateRequest(
+                        media_size_bytes=8 * 1024 * 1024,
+                        max_segment_bytes=MIN_SEGMENT_BYTES,
+                        bytes_per_sector=4096,
+                        sectors_per_chunk=explicit_spc,
+                        error_policy="zero-continue",
+                        max_error_ranges=100_000,
+                        fs_block_size_bytes=4096,
+                        destination_fs_type="ext4",
+                    )
+                )
+                self.assertEqual(est_4k.sectors_per_chunk, 8)
+                self.assertEqual(est_4k.chunk_size_bytes, 32_768)
+                # Identical Revision 2.4 C, N_chunks_min, N_seg_est, O_chunk, O_seg, O_fs!
+                self.assertEqual(est_4k.estimated_chunk_count, 256)
+                self.assertEqual(est_4k.min_chunks_per_segment, 29)
+                self.assertEqual(est_4k.estimated_segment_count, 10)
+                self.assertEqual(est_4k.chunk_overhead_bytes, 256 * 64)
+                self.assertEqual(est_4k.segment_overhead_bytes, 10 * 65_536)
+                self.assertEqual(est_4k.fs_rounding_overhead_bytes, 10 * 4_096 * 2)
+                # Sector-dependent terms use 4,096-byte sectors (2,048 sectors -> checkerboard 1,024)
+                self.assertEqual(est_4k.total_media_sectors, 2_048)
+                self.assertEqual(est_4k.bounded_error_ranges, 1_024)
+                self.assertEqual(est_4k.error2_overhead_bytes, 4_096 + 1_024 * 16)
+                self.assertEqual(est_4k.db_wal_reserve_bytes, DB_BASE_RESERVE_BYTES + 1_024 * 256)
+                self.assertFalse(est_4k.within_calibrated_envelope)
+                self.assertTrue(any("NON_CALIBRATED_GEOMETRY" in w for w in est_4k.envelope_warnings))
+
+        # 3. Non-32 KiB chunk geometries (e.g. 4,096 B x 64 = 262,144 B) MUST be rejected!
+        for bad_bps, bad_spc in ((4096, 64), (512, 32), (512, 128), (65536, None)):
+            with self.subTest(bad_bps=bad_bps, bad_spc=bad_spc):
+                with self.assertRaises(CapacityPlanningError):
+                    estimate_e01_capacity(
+                        CapacityEstimateRequest(
+                            media_size_bytes=8 * 1024 * 1024,
+                            bytes_per_sector=bad_bps,
+                            sectors_per_chunk=bad_spc,
+                        )
+                    )
+
 
 class TestDestinationCapacityValidation(unittest.TestCase):
     """R8, R12, R14: Descriptor-anchored destination capacity, statvfs validation, RO & volatile policies."""

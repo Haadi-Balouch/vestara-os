@@ -937,11 +937,11 @@ def _compare_identity_snapshots(
             mismatches.append(f"diskseq changed: {before.diskseq} -> {after.diskseq}")
         else:
             diskseq_verified = True
-    elif after.diskseq_status == DiskSeqStatus.AVAILABLE:
-        mismatches.append(
-            f"diskseq_status changed unexpectedly: {before.diskseq_status.value} -> "
-            f"AVAILABLE (diskseq={after.diskseq})"
-        )
+    # When before.diskseq_status is UNSUPPORTED/UNAVAILABLE (only reachable via explicit
+    # allow_missing_diskseq=True), there is no baseline diskseq to verify against:
+    # diskseq_verified remains False and assurance_level remains DEGRADED_NO_DISKSEQ
+    # even if after.diskseq_status becomes AVAILABLE, while `matched` reflects whether
+    # all checkable fields remained consistent.
 
     if not before.is_block_device and not after.is_block_device:
         assurance = IdentityAssuranceLevel.REGULAR_FILE_IDENTITY
@@ -1194,10 +1194,15 @@ def find_mount_for_path(
 ) -> MountInfoEntry | None:
     """Find the deepest mountpoint matching `target_path` on path-component boundaries (R3).
 
+    Preserves literal POSIX backslashes verbatim (never replacing `\\` with `/`), since
+    backslash is a valid POSIX filename character and mountinfo/swaps explicitly decode
+    `\\134` into literal `\\`.
+
     On equal deepest mountpoint (overmounts), returns the LAST matching entry in `entries`,
     matching Linux VFS top-of-stack mount semantics.
     """
-    norm_target = _normalize_posix_path(str(target_path).replace("\\", "/"))
+    raw_target = target_path.as_posix() if isinstance(target_path, PurePosixPath) else str(target_path)
+    norm_target = _normalize_posix_path(raw_target)
     if not norm_target.startswith("/"):
         return None
 
@@ -1451,22 +1456,43 @@ def _iter_sysfs_relation_entries(
     node_dir: Path,
     relation_dir_name: str,
     sysfs_root: Path,
+    *,
+    require_present: bool = True,
 ) -> list[tuple[str, Path, tuple[int, int]]]:
-    """Read direct `holders/*` or `slaves/*` children of a sysfs node with path-safety validation."""
+    """Read direct `holders/*` or `slaves/*` children of a sysfs node with fail-closed validation.
+
+    When `require_present=True` (all nodes for `holders`, and all non-partition/whole-disk
+    nodes for `slaves`), a missing, non-directory, dangling, or escaping relation directory
+    raises `SysfsInspectionError`. When `require_present=False` (Linux partition nodes,
+    which legitimately omit `slaves/` in kernel sysfs), a present but malformed/dangling/
+    escaping entry still raises `SysfsInspectionError`.
+    """
     rel_dirs: list[Path] = []
     seen_rel_dirs: set[Path] = set()
-    for candidate in (
+    candidates = (
         node_dir / relation_dir_name,
         sysfs_root / "class" / "block" / node_kname / relation_dir_name,
         sysfs_root / "block" / node_kname / relation_dir_name,
-    ):
-        if candidate.is_dir():
+    )
+    for candidate in candidates:
+        # Use exists() or is_symlink() so dangling symlinks and non-directory entries are caught!
+        if candidate.is_symlink() or candidate.exists():
             resolved_cand = _assert_path_within_sysfs(
                 candidate, sysfs_root, f"{node_kname}/{relation_dir_name}"
             )
+            if not resolved_cand.is_dir():
+                raise SysfsInspectionError(
+                    f"Malformed sysfs relation entry {str(candidate)!r}: expected directory"
+                )
             if resolved_cand not in seen_rel_dirs:
                 seen_rel_dirs.add(resolved_cand)
                 rel_dirs.append(resolved_cand)
+
+    if require_present and not rel_dirs:
+        raise SysfsInspectionError(
+            f"Missing required sysfs {relation_dir_name!r} directory for block device "
+            f"{node_kname!r} under {str(node_dir)!r}"
+        )
 
     results: list[tuple[str, Path, tuple[int, int]]] = []
     seen_targets: set[tuple[int, int]] = set()
@@ -1590,13 +1616,18 @@ def _compute_downward_slaves_and_parent_disks(
         cur_kname = discovered_knames[cur_mm]
         cur_dir = discovered_dirs[cur_mm]
 
-        if (cur_dir / "partition").is_file():
+        cur_is_partition = (cur_dir / "partition").is_file()
+        if cur_is_partition:
             p_kname, p_dir, p_mm = _find_parent_disk_for_partition(cur_kname, cur_dir, sysfs_root)
             parent_disks[p_mm] = p_kname
             _register(p_kname, p_dir, p_mm, cur_depth + 1)
 
         for s_kname, s_dir, s_mm in _iter_sysfs_relation_entries(
-            cur_kname, cur_dir, "slaves", sysfs_root
+            cur_kname,
+            cur_dir,
+            "slaves",
+            sysfs_root,
+            require_present=not cur_is_partition,
         ):
             slave_adj.setdefault(cur_mm, []).append(s_mm)
             _register(s_kname, s_dir, s_mm, cur_depth + 1)
@@ -1748,16 +1779,23 @@ def _compute_source_topology_closure(
             rel_label = "parent_disk" if cur_mm == target_mm else "underlying_disk"
             _enqueue(p_kname, p_dir, p_mm, rel_label, cur_depth + 1)
 
-        # 3. Direct holders/* inspection on every discovered node (R10 + R13)
+        # 3. Direct holders/* inspection on every discovered node (R10 + R13: always required)
         for h_kname, h_dir, h_mm in _iter_sysfs_relation_entries(
-            cur_node.kname, cur_dir, "holders", sysfs_root
+            cur_node.kname, cur_dir, "holders", sysfs_root, require_present=True
         ):
             holder_adj.setdefault(cur_mm, []).append(h_mm)
             holder_edges.add((cur_node.kname, h_kname))
             _enqueue(h_kname, h_dir, h_mm, "holder", cur_depth + 1)
 
-        # 4. Direct slaves/* inspection on every discovered node (R10 + R13)
-        slaves = _iter_sysfs_relation_entries(cur_node.kname, cur_dir, "slaves", sysfs_root)
+        # 4. Direct slaves/* inspection on every discovered node (required on all non-partition nodes;
+        #    Linux partitions legitimately omit slaves/ in kernel sysfs, but malformed entries fail closed)
+        slaves = _iter_sysfs_relation_entries(
+            cur_node.kname,
+            cur_dir,
+            "slaves",
+            sysfs_root,
+            require_present=not cur_node.is_partition,
+        )
         if not cur_node.is_partition and not slaves:
             parent_physical_disks[cur_mm] = cur_node.kname
         for s_kname, s_dir, s_mm in slaves:
@@ -1839,21 +1877,51 @@ def _resolve_btrfs_backing_devices(
         )
 
     matching_uuids: list[Path] = []
+    unresolved_candidates: list[str] = []
     try:
         uuid_dirs = sorted(btrfs_sysfs.iterdir(), key=lambda p: p.name)
     except OSError as exc:
         return backing, False, f"Failed to list {str(btrfs_sysfs)!r}: {exc}"
 
     for uuid_dir in uuid_dirs:
-        if not uuid_dir.is_dir() or uuid_dir.name == "features":
+        if uuid_dir.name == "features":
             continue
+        if uuid_dir.is_symlink():
+            try:
+                resolved_uuid = _assert_path_within_sysfs(
+                    uuid_dir, sysfs_root, f"btrfs uuid {uuid_dir}"
+                )
+            except SysfsInspectionError as exc:
+                unresolved_candidates.append(f"{uuid_dir.name}: {exc}")
+                continue
+            if not resolved_uuid.is_dir():
+                unresolved_candidates.append(f"{uuid_dir.name}: symlink does not target directory")
+                continue
+            uuid_dir = resolved_uuid
+        elif not uuid_dir.is_dir():
+            unresolved_candidates.append(f"{uuid_dir.name}: non-directory entry under /sys/fs/btrfs")
+            continue
+
         dev_dir = uuid_dir / "devices"
+        if dev_dir.is_symlink():
+            try:
+                dev_dir = _assert_path_within_sysfs(dev_dir, sysfs_root, f"btrfs devices {dev_dir}")
+            except SysfsInspectionError as exc:
+                unresolved_candidates.append(f"{uuid_dir.name}/devices: {exc}")
+                continue
         if not dev_dir.is_dir():
+            unresolved_candidates.append(f"{uuid_dir.name}/devices: missing or non-directory")
             continue
         try:
             members = sorted(dev_dir.iterdir(), key=lambda p: p.name)
-        except OSError:
+        except OSError as exc:
+            unresolved_candidates.append(f"{uuid_dir.name}/devices: {exc}")
             continue
+        if not members:
+            unresolved_candidates.append(f"{uuid_dir.name}/devices: empty devices directory")
+            continue
+
+        uuid_matched = False
         for member in members:
             try:
                 _assert_safe_sysfs_name(member.name, str(dev_dir))
@@ -1862,51 +1930,67 @@ def _resolve_btrfs_backing_devices(
                     m_mm = _read_sysfs_dev_major_minor(m_target, str(member))
                 else:
                     _, _, m_mm = _locate_sysfs_node_dir(sysfs_root, kname=member.name)
-            except SysfsInspectionError:
+            except SysfsInspectionError as exc:
+                unresolved_candidates.append(f"{uuid_dir.name}/devices/{member.name}: {exc}")
                 continue
             if m_mm == src_mm:
-                matching_uuids.append(uuid_dir)
-                break
+                uuid_matched = True
+        if uuid_matched:
+            matching_uuids.append(uuid_dir)
+
+    # Resolve all accessible members of EVERY matching UUID so any established source overlap
+    # STILL produces COLLISION even when uniqueness or completeness is inconclusive (R15).
+    member_errors: list[str] = []
+    for match_uuid in matching_uuids:
+        dev_dir = match_uuid / "devices"
+        try:
+            members = sorted(dev_dir.iterdir(), key=lambda p: p.name)
+        except OSError as exc:
+            member_errors.append(f"Failed to read btrfs devices dir {str(dev_dir)!r}: {exc}")
+            continue
+        if not members:
+            member_errors.append(f"btrfs devices dir {str(dev_dir)!r} is empty")
+            continue
+        for member in members:
+            try:
+                _assert_safe_sysfs_name(member.name, str(dev_dir))
+                if member.is_symlink():
+                    m_target = _assert_path_within_sysfs(member, sysfs_root, f"btrfs member {member}")
+                    m_mm = _read_sysfs_dev_major_minor(m_target, str(member))
+                    m_nodes, _ = _compute_downward_slaves_and_parent_disks(
+                        None, m_mm, sysfs_root=sysfs_root
+                    )
+                else:
+                    m_nodes, _ = _compute_downward_slaves_and_parent_disks(
+                        member.name, None, sysfs_root=sysfs_root
+                    )
+                backing.update(m_nodes)
+            except SysfsInspectionError as exc:
+                member_errors.append(
+                    f"Incomplete btrfs backing enumeration for member {member.name!r}: {exc}"
+                )
 
     if len(matching_uuids) != 1:
+        detail = (
+            f"Multi-device btrfs UUID lookup for {mount.mount_source!r} ({src_mm[0]}:{src_mm[1]}) "
+            f"matched {len(matching_uuids)} filesystems (expected exactly 1)"
+        )
+        if unresolved_candidates:
+            detail += f"; unresolved candidates: {'; '.join(unresolved_candidates)}"
+        return backing, False, detail
+
+    if unresolved_candidates:
         return (
             backing,
             False,
-            f"Multi-device btrfs UUID lookup for {mount.mount_source!r} ({src_mm[0]}:{src_mm[1]}) "
-            f"matched {len(matching_uuids)} filesystems (expected exactly 1)",
+            f"Multi-device btrfs UUID uniqueness could not be established due to unresolved "
+            f"candidate(s): {'; '.join(unresolved_candidates)}",
         )
 
-    dev_dir = matching_uuids[0] / "devices"
-    try:
-        members = sorted(dev_dir.iterdir(), key=lambda p: p.name)
-    except OSError as exc:
-        return backing, False, f"Failed to read btrfs devices dir {str(dev_dir)!r}: {exc}"
-    if not members:
-        return backing, False, f"btrfs devices dir {str(dev_dir)!r} is empty"
+    if member_errors:
+        return backing, False, "; ".join(member_errors)
 
-    complete = True
-    inconclusive_reason: str | None = None
-    for member in members:
-        try:
-            _assert_safe_sysfs_name(member.name, str(dev_dir))
-            if member.is_symlink():
-                m_target = _assert_path_within_sysfs(member, sysfs_root, f"btrfs member {member}")
-                m_mm = _read_sysfs_dev_major_minor(m_target, str(member))
-                m_nodes, _ = _compute_downward_slaves_and_parent_disks(
-                    None, m_mm, sysfs_root=sysfs_root
-                )
-            else:
-                m_nodes, _ = _compute_downward_slaves_and_parent_disks(
-                    member.name, None, sysfs_root=sysfs_root
-                )
-            backing.update(m_nodes)
-        except SysfsInspectionError as exc:
-            complete = False
-            inconclusive_reason = (
-                f"Incomplete btrfs backing enumeration for member {member.name!r}: {exc}"
-            )
-
-    return backing, complete, inconclusive_reason
+    return backing, True, None
 
 
 def _resolve_mount_backing_devices(
