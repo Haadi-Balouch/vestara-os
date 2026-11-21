@@ -25,6 +25,7 @@ from pathlib import Path, PurePosixPath
 import re
 import sqlite3
 import stat as stat_mod
+import time
 from typing import Any, Callable
 
 from vestara.common.ed25519 import TrustedKeyStore
@@ -48,6 +49,11 @@ STATUS_VERIFIED_DB_ONLY = "VERIFIED_DB_ONLY"
 STATUS_VERIFIED_OK = "VERIFIED_OK"
 STATUS_TAMPER_DETECTED = "TAMPER_DETECTED"
 STATUS_INCOMPLETE_FAILED = "INCOMPLETE_FAILED"
+
+SUMMARY_PHYSICAL_WITH_CUSTODY = "PHYSICAL_VERIFIED_WITH_AUTHENTICATED_CUSTODY"
+SUMMARY_PHYSICAL_WITHOUT_CUSTODY = "PHYSICAL_VERIFIED_WITHOUT_AUTHENTICATED_CUSTODY"
+SUMMARY_FAILED_TAMPER = "VERIFICATION_FAILED_TAMPER_DETECTED"
+SUMMARY_FAILED_MISSING = "VERIFICATION_FAILED_MISSING_ON_DISK"
 
 ASSURANCE_VERIFIED_ZERO_ERRORS = "VERIFIED_ZERO_ERRORS"
 ASSURANCE_DEGRADED_ZERO_FILLED = "DEGRADED_ZERO_FILLED"
@@ -214,6 +220,7 @@ class PhysicalVerificationItemResult:
     expected_blake2b: str
     actual_blake2b: str | None
     mismatches: list[str]
+    verification_summary: str = ""
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -223,6 +230,7 @@ class PhysicalVerificationItemResult:
             "authenticated_custody": self.authenticated_custody,
             "passed": self.passed,
             "verification_status": self.verification_status,
+            "verification_summary": self.verification_summary,
             "expected_size_bytes": self.expected_size_bytes,
             "actual_size_bytes": self.actual_size_bytes,
             "expected_sha256": self.expected_sha256,
@@ -582,6 +590,21 @@ def open_evidence_file_safe(
 # ---- Schema Inspection Helpers ----------------------------------------------
 
 
+def _enable_wal_mode_safely(conn: sqlite3.Connection, retries: int = 10) -> None:
+    """Enable WAL mode with bounded retry for concurrent `delete -> wal` header-lock contention."""
+    conn.execute("PRAGMA busy_timeout = 30000;")
+    for attempt in range(retries):
+        try:
+            cur_mode = str(conn.execute("PRAGMA journal_mode;").fetchone()[0]).lower()
+            if cur_mode != "wal":
+                conn.execute("PRAGMA journal_mode = WAL;")
+            return
+        except sqlite3.OperationalError as exc:
+            if "locked" not in str(exc).lower() or attempt == retries - 1:
+                raise
+            time.sleep(0.02 * (attempt + 1))
+
+
 def _table_exists(conn: sqlite3.Connection, table_name: str) -> bool:
     row = conn.execute(
         "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?",
@@ -718,7 +741,7 @@ def migrate_case_database_v3(
     conn.row_factory = sqlite3.Row
     try:
         conn.execute("PRAGMA foreign_keys = ON;")
-        conn.execute("PRAGMA journal_mode = WAL;")
+        _enable_wal_mode_safely(conn)
         conn.execute("PRAGMA synchronous = FULL;")
 
         conn.execute("BEGIN IMMEDIATE;")
@@ -1444,12 +1467,11 @@ def migrate_case_database_v3(
                     if fd is not None:
                         os.close(fd)
 
-            # Step 5: Advance schema_migrations ONLY as final statement immediately before COMMIT
-            if source_version == 1:
-                conn.execute(
-                    "INSERT OR IGNORE INTO schema_migrations (version, applied_at) VALUES (2, ?)",
-                    (migrated_at,),
-                )
+            # Step 5: Advance schema_migrations ONLY as final statement immediately before COMMIT.
+            # Do NOT fabricate a synthetic version 2 row on direct v1 -> v3 migrations:
+            # - Fresh v3 DB: [3]
+            # - Direct v1 -> v3 DB: [3] (actual source version recorded in migration_audit)
+            # - Genuine v2 -> v3 DB: [2, 3] (preserves authentic historical v2 applied_at timestamp)
             conn.execute(
                 "INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)",
                 (SCHEMA_VERSION_V3, migrated_at),
@@ -1519,7 +1541,7 @@ def verify_migrated_raw_evidence(
     conn.row_factory = sqlite3.Row
     try:
         conn.execute("PRAGMA foreign_keys = ON;")
-        conn.execute("PRAGMA journal_mode = WAL;")
+        _enable_wal_mode_safely(conn)
         conn.execute("PRAGMA synchronous = FULL;")
 
         if not _has_schema_version(conn, SCHEMA_VERSION_V3):
@@ -1645,13 +1667,22 @@ def verify_migrated_raw_evidence(
                 passed = len(mismatches) == 0
                 if not passed:
                     new_status = STATUS_MISSING_ON_DISK if missing_file else STATUS_TAMPER_DETECTED
+                    ver_summary = SUMMARY_FAILED_MISSING if missing_file else SUMMARY_FAILED_TAMPER
                 elif provenance == PROVENANCE_MIGRATED_CUSTODY_MATCHED and auth_custody_for_item:
                     new_status = STATUS_VERIFIED_OK
+                    ver_summary = SUMMARY_PHYSICAL_WITH_CUSTODY
                 elif provenance == PROVENANCE_ACQUISITION_SIGNED:
                     new_status = STATUS_VERIFIED_OK
+                    auth_custody_for_item = custody_authenticated
+                    ver_summary = (
+                        SUMMARY_PHYSICAL_WITH_CUSTODY
+                        if custody_authenticated
+                        else SUMMARY_PHYSICAL_WITHOUT_CUSTODY
+                    )
                 else:
                     # CRITICAL: DB-only provenance is NEVER promoted to VERIFIED_OK or CUSTODY_MATCHED
                     new_status = STATUS_VERIFIED_DB_ONLY
+                    ver_summary = SUMMARY_PHYSICAL_WITHOUT_CUSTODY
 
                 if update_db:
                     # Update status only; NEVER overwrite historical sha256, blake2b, size_bytes, or provenance_source!
@@ -1668,6 +1699,7 @@ def verify_migrated_raw_evidence(
                         "verified_at": verified_at,
                         "passed": passed,
                         "verification_status": new_status,
+                        "verification_summary": ver_summary,
                         "provenance_source": provenance,
                         "authenticated_custody": auth_custody_for_item,
                         "observed_size_bytes": actual_size,
@@ -1706,6 +1738,7 @@ def verify_migrated_raw_evidence(
                         expected_blake2b=exp_blake2b,
                         actual_blake2b=actual_blake2b,
                         mismatches=mismatches,
+                        verification_summary=ver_summary,
                     )
                 )
 
