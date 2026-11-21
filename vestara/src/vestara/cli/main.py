@@ -53,6 +53,32 @@ def build_parser() -> argparse.ArgumentParser:
     c_info = case_sub.add_parser("info", help="Print case metadata and evidence summary")
     c_info.add_argument("case_dir", help="Path to the case directory")
 
+    c_mig = case_sub.add_parser(
+        "migrate",
+        help="Atomically migrate a Schema v1/v2 case database to Schema v3",
+    )
+    c_mig.add_argument("case_dir", help="Path to the case directory")
+    c_mig.add_argument(
+        "--verify-files",
+        action="store_true",
+        help="Compute physical SHA-256 and BLAKE2b hashes of migrated raw files during migration",
+    )
+    c_mig.add_argument(
+        "--quarantine-anomalies",
+        action="store_true",
+        help="Quarantine symlink/traversal/outside-evidence rows instead of aborting migration",
+    )
+    c_mig.add_argument(
+        "--trusted-pubkey",
+        default=None,
+        help="Optional path to a trusted .ed25519.pub file or 64-char hex public key",
+    )
+    c_mig.add_argument(
+        "--allow-unauthenticated-custody",
+        action="store_true",
+        help="Allow migration as DB-only provenance even if custody verification fails",
+    )
+
     # ---- vestara evidence ---------------------------------------------------
     ev_p = sub.add_parser("evidence", help="Evidence protection, acquisition and verification")
     ev_sub = ev_p.add_subparsers(dest="ev_cmd", required=True)
@@ -111,6 +137,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="Optional override path to verify a copy against the recorded hash",
     )
     ev_ver.add_argument("--actor", default="", help="Actor name (defaults to case examiner)")
+    ev_ver.add_argument(
+        "--trusted-pubkey",
+        default=None,
+        help="Optional path to a trusted .ed25519.pub file or 64-char hex public key",
+    )
 
     # ---- vestara custody ----------------------------------------------------
     cust_p = sub.add_parser("custody", help="Chain-of-custody journal verification")
@@ -271,6 +302,16 @@ def main(argv: list[str] | None = None) -> int:
                     }
                 )
                 return 0
+            if args.case_cmd == "migrate":
+                ws = CaseWorkspace(args.case_dir)
+                report = ws.migrate_to_v3(
+                    trusted_pubkey=args.trusted_pubkey,
+                    verify_files=args.verify_files,
+                    quarantine_anomalies=args.quarantine_anomalies,
+                    allow_unauthenticated_custody=args.allow_unauthenticated_custody,
+                )
+                _print_json(report.to_dict())
+                return 0 if not report.anomalies else 6
 
         if args.command == "evidence":
             if args.ev_cmd == "check-protection":
@@ -307,6 +348,7 @@ def main(argv: list[str] | None = None) -> int:
                     evidence_id=args.evidence_id,
                     actor=actor,
                     image_path_override=args.image,
+                    trusted_pubkey=args.trusted_pubkey,
                 )
                 _print_json(report.to_dict())
                 return 0 if report.passed else 3
@@ -314,7 +356,7 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "custody":
             if args.cust_cmd == "verify":
                 ws = CaseWorkspace(args.case_dir)
-                with ws.connect() as conn:
+                with ws.connect(auto_migrate=False) as conn:
                     res = CustodyChain(conn).verify_chain(trusted_pubkey=args.trusted_pubkey)
                 _print_json(res.to_dict())
                 return 0 if res.valid else 4

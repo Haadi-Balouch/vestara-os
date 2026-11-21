@@ -11,9 +11,23 @@ import platform
 from typing import Any, Callable
 
 from vestara.case.db import CaseWorkspace, EvidenceRecord
-from vestara.common.hashing import DEFAULT_CHUNK_SIZE, FileHashes, hash_file
+from vestara.case.migration import (
+    ASSURANCE_INCOMPLETE_OR_FAILED,
+    ASSURANCE_VERIFIED_ZERO_ERRORS,
+    PROVENANCE_ACQUISITION_SIGNED,
+    PROVENANCE_MIGRATED_CUSTODY_MATCHED,
+    PROVENANCE_MIGRATED_DB_ONLY,
+    STATUS_MISSING_ON_DISK,
+    STATUS_TAMPER_DETECTED,
+    STATUS_VERIFIED_DB_ONLY,
+    STATUS_VERIFIED_OK,
+    open_evidence_file_safe,
+    resolve_legacy_evidence_relpath,
+)
+from vestara.common.ed25519 import TrustedKeyStore
+from vestara.common.hashing import DEFAULT_CHUNK_SIZE, FileHashes, hash_fd, hash_file
 from vestara.common.time import utc_now_iso
-from vestara.evidence.custody import CustodyChain
+from vestara.evidence.custody import STATUS_VALID_AND_TRUSTED, CustodyChain
 from vestara.evidence.protection import require_device_protected
 
 
@@ -202,8 +216,13 @@ def acquire_into_case(
                         evidence_id, label, source_path, image_path, size_bytes,
                         sha256, blake2b, acquisition_mode, protection_state,
                         acquired_at, started_at, completed_at, acquisition_tool,
-                        kernel_release, verified_at, verification_status
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        kernel_release, verified_at, verification_status,
+                        image_format, container_relpath, compression_level,
+                        segment_count, total_container_bytes,
+                        source_stream_sha256, source_stream_blake2b,
+                        acquired_stream_sha256, acquired_stream_blake2b,
+                        read_error_assurance
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
                         evidence_id,
@@ -222,6 +241,16 @@ def acquire_into_case(
                         kernel_rel,
                         None,
                         "INCOMPLETE_FAILED",
+                        "raw",
+                        f"evidence/{incomplete_path.name}",
+                        "none",
+                        0,
+                        partial_size,
+                        None,
+                        None,
+                        partial_sha,
+                        partial_b2b,
+                        ASSURANCE_INCOMPLETE_OR_FAILED,
                     ),
                 )
             chain = CustodyChain(conn)
@@ -245,6 +274,7 @@ def acquire_into_case(
 
     # Step 9: Record successful completion and checkpoint the custody journal
     completed_at = utc_now_iso()
+    dest_relpath = f"evidence/{dest_path.name}"
     with workspace.connect() as conn:
         conn.execute(
             """
@@ -252,8 +282,13 @@ def acquire_into_case(
                 evidence_id, label, source_path, image_path, size_bytes,
                 sha256, blake2b, acquisition_mode, protection_state,
                 acquired_at, started_at, completed_at, acquisition_tool,
-                kernel_release, verified_at, verification_status
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                kernel_release, verified_at, verification_status,
+                image_format, container_relpath, compression_level,
+                segment_count, total_container_bytes,
+                source_stream_sha256, source_stream_blake2b,
+                acquired_stream_sha256, acquired_stream_blake2b,
+                read_error_assurance
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 evidence_id,
@@ -272,8 +307,37 @@ def acquire_into_case(
                 kernel_rel,
                 completed_at,
                 "VERIFIED_AT_ACQUISITION",
+                "raw",
+                dest_relpath,
+                "none",
+                1,
+                image_hashes.size_bytes,
+                image_hashes.sha256,
+                image_hashes.blake2b,
+                image_hashes.sha256,
+                image_hashes.blake2b,
+                ASSURANCE_VERIFIED_ZERO_ERRORS,
             ),
         )
+        if image_hashes.size_bytes > 0:
+            conn.execute(
+                """
+                INSERT INTO evidence_segments (
+                    evidence_id, segment_index, segment_filename, segment_relpath,
+                    size_bytes, sha256, blake2b, provenance_source, verification_status
+                ) VALUES (?, 1, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    evidence_id,
+                    dest_path.name,
+                    dest_relpath,
+                    image_hashes.size_bytes,
+                    image_hashes.sha256,
+                    image_hashes.blake2b,
+                    PROVENANCE_ACQUISITION_SIGNED,
+                    "VERIFIED_AT_ACQUISITION",
+                ),
+            )
         chain = CustodyChain(conn)
         chain.append_entry(
             actor=actor,
@@ -305,19 +369,51 @@ def verify_evidence_image(
     evidence_id: str,
     actor: str,
     image_path_override: Path | str | None = None,
+    trusted_pubkey: str | Path | None = None,
+    trust_store: TrustedKeyStore | None = None,
 ) -> EvidenceVerificationReport:
-    """Re-hash an evidence image (or a candidate copy), compare against case DB, and log in custody."""
-    rec = workspace.get_evidence(evidence_id)
-    if rec.verification_status == "INCOMPLETE_FAILED" and image_path_override is None:
-        raise ValueError(
-            f"Refusing to verify evidence {evidence_id!r}: acquisition status is INCOMPLETE_FAILED"
-        )
-    target_path = Path(image_path_override) if image_path_override else Path(rec.image_path)
-    if not target_path.is_file():
-        raise FileNotFoundError(f"Evidence image file not found: {target_path}")
+    """Re-hash an evidence image (or a candidate copy), compare against case DB, and log in custody.
 
-    actual = hash_file(target_path)
+    For workspace-managed raw evidence (`image_path_override is None`), opens the file using
+    descriptor-relative, symlink-safe traversal rooted at `workspace.evidence_dir` and
+    verifies `fstat()` before hashing through the open descriptor. Preserves original
+    historical hashes and `evidence_segments.provenance_source` (never promoting
+    `MIGRATED_RAW_DB_ONLY_UNVERIFIED` to authenticated custody provenance).
+    """
+    rec = workspace.get_evidence(evidence_id)
+    if rec.verification_status in ("INCOMPLETE_FAILED", STATUS_MISSING_ON_DISK) and image_path_override is None:
+        raise ValueError(
+            f"Refusing to verify evidence {evidence_id!r}: status is {rec.verification_status}"
+        )
+
+    segments = workspace.list_evidence_segments(evidence_id)
+    segment = segments[0] if segments else None
+    provenance_source = segment.provenance_source if segment is not None else None
     mismatches: list[str] = []
+
+    if image_path_override is not None:
+        target_path = Path(image_path_override)
+        if not target_path.is_file():
+            raise FileNotFoundError(f"Evidence image file not found: {target_path}")
+        actual = hash_file(target_path)
+    else:
+        rel_candidate = (
+            segment.segment_relpath
+            if segment is not None
+            else (rec.container_relpath or rec.image_path)
+        )
+        resolved = resolve_legacy_evidence_relpath(rel_candidate, workspace.root_dir)
+        target_path = workspace.root_dir / resolved.segment_relpath
+        fd, st = open_evidence_file_safe(workspace.evidence_dir, resolved.rel_parts)
+        try:
+            if int(st.st_size) != rec.size_bytes:
+                mismatches.append(
+                    f"fstat size_bytes mismatch: expected {rec.size_bytes}, actual {int(st.st_size)}"
+                )
+            actual = hash_fd(fd)
+        finally:
+            os.close(fd)
+
     if actual.size_bytes != rec.size_bytes:
         mismatches.append(
             f"size_bytes mismatch: expected {rec.size_bytes}, actual {actual.size_bytes}"
@@ -331,14 +427,59 @@ def verify_evidence_image(
             f"blake2b mismatch: expected {rec.blake2b}, actual {actual.blake2b}"
         )
 
+    # For migrated custody-matched evidence, authenticate custody chain and cross-check signed hashes
+    custody_authenticated = False
+    if provenance_source == PROVENANCE_MIGRATED_CUSTODY_MATCHED and image_path_override is None:
+        effective_store = trust_store or TrustedKeyStore(workspace.private_key_store_dir)
+        with workspace.connect() as conn:
+            chain = CustodyChain(conn)
+            c_res = chain.verify_chain(
+                trusted_pubkey=trusted_pubkey,
+                trust_store=effective_store,
+            )
+            if not (c_res.valid and c_res.trusted_signer and c_res.status == STATUS_VALID_AND_TRUSTED):
+                mismatches.append(
+                    f"Custody chain authentication failed (status={c_res.status})"
+                )
+            else:
+                acq_entries = [
+                    e
+                    for e in chain.list_entries()
+                    if e.action == "EVIDENCE_ACQUIRED" and e.evidence_id == evidence_id
+                ]
+                if not acq_entries:
+                    mismatches.append(
+                        "Missing signed EVIDENCE_ACQUIRED custody entry for migrated evidence"
+                    )
+                else:
+                    d = acq_entries[-1].details
+                    if (
+                        str(d.get("sha256", "")) != rec.sha256
+                        or str(d.get("blake2b", "")) != rec.blake2b
+                        or int(d.get("size_bytes", -1)) != rec.size_bytes
+                    ):
+                        mismatches.append(
+                            "Database hashes do not match authenticated EVIDENCE_ACQUIRED custody entry"
+                        )
+                    else:
+                        custody_authenticated = True
+
     passed = len(mismatches) == 0
     verified_at = utc_now_iso()
-    new_status = "VERIFIED_OK" if passed else "TAMPER_DETECTED"
+    if not passed:
+        new_status = STATUS_TAMPER_DETECTED
+    elif provenance_source == PROVENANCE_MIGRATED_DB_ONLY and image_path_override is None:
+        # CRITICAL: Never promote DB-only provenance to VERIFIED_OK or authenticated custody
+        new_status = STATUS_VERIFIED_DB_ONLY
+    else:
+        new_status = STATUS_VERIFIED_OK
+
     action = "EVIDENCE_VERIFY_PASS" if passed else "EVIDENCE_VERIFY_TAMPER_DETECTED"
     kp = workspace.load_signing_keypair()
 
     with workspace.connect() as conn:
         if image_path_override is None:
+            # Update status only; NEVER alter historical sha256, blake2b, size_bytes, or provenance_source
             conn.execute(
                 """
                 UPDATE evidence_items
@@ -347,6 +488,15 @@ def verify_evidence_image(
                 """,
                 (verified_at, new_status, evidence_id),
             )
+            if segment is not None:
+                conn.execute(
+                    """
+                    UPDATE evidence_segments
+                    SET verification_status = ?
+                    WHERE evidence_id = ? AND segment_index = ?
+                    """,
+                    (new_status, evidence_id, segment.segment_index),
+                )
         chain = CustodyChain(conn)
         entry = chain.append_entry(
             actor=actor,
@@ -355,6 +505,9 @@ def verify_evidence_image(
             details={
                 "checked_path": str(target_path),
                 "passed": passed,
+                "verification_status": new_status,
+                "provenance_source": provenance_source,
+                "authenticated_custody": custody_authenticated,
                 "expected_sha256": rec.sha256,
                 "actual_sha256": actual.sha256,
                 "expected_blake2b": rec.blake2b,
@@ -374,7 +527,7 @@ def verify_evidence_image(
         expected_size_bytes=rec.size_bytes,
         actual_size_bytes=actual.size_bytes,
         expected_sha256=rec.sha256,
-        actual_sha256=actual.actual_sha256 if hasattr(actual, "actual_sha256") else actual.sha256,
+        actual_sha256=actual.sha256,
         expected_blake2b=rec.blake2b,
         actual_blake2b=actual.blake2b,
         verified_at=verified_at,
