@@ -21,6 +21,9 @@ from vestara.case.migration import (
     STATUS_TAMPER_DETECTED,
     STATUS_VERIFIED_DB_ONLY,
     STATUS_VERIFIED_OK,
+    SUMMARY_FAILED_TAMPER,
+    SUMMARY_PHYSICAL_WITH_CUSTODY,
+    SUMMARY_PHYSICAL_WITHOUT_CUSTODY,
     open_evidence_file_safe,
     resolve_legacy_evidence_relpath,
 )
@@ -45,12 +48,20 @@ class EvidenceVerificationReport:
     verified_at: str
     custody_seq: int
     mismatches: list[str]
+    verification_status: str = STATUS_VERIFIED_OK
+    provenance_source: str | None = None
+    authenticated_custody: bool = False
+    verification_summary: str = ""
 
     def to_dict(self) -> dict[str, Any]:
         return {
             "evidence_id": self.evidence_id,
             "image_path": self.image_path,
             "passed": self.passed,
+            "verification_status": self.verification_status,
+            "provenance_source": self.provenance_source,
+            "authenticated_custody": self.authenticated_custody,
+            "verification_summary": self.verification_summary,
             "expected_size_bytes": self.expected_size_bytes,
             "actual_size_bytes": self.actual_size_bytes,
             "expected_sha256": self.expected_sha256,
@@ -427,9 +438,12 @@ def verify_evidence_image(
             f"blake2b mismatch: expected {rec.blake2b}, actual {actual.blake2b}"
         )
 
-    # For migrated custody-matched evidence, authenticate custody chain and cross-check signed hashes
+    # Authenticate custody chain for custody-backed evidence; DB-only provenance is NEVER authenticated custody
     custody_authenticated = False
-    if provenance_source == PROVENANCE_MIGRATED_CUSTODY_MATCHED and image_path_override is None:
+    if image_path_override is None and provenance_source in (
+        PROVENANCE_MIGRATED_CUSTODY_MATCHED,
+        PROVENANCE_ACQUISITION_SIGNED,
+    ):
         effective_store = trust_store or TrustedKeyStore(workspace.private_key_store_dir)
         with workspace.connect() as conn:
             chain = CustodyChain(conn)
@@ -437,44 +451,59 @@ def verify_evidence_image(
                 trusted_pubkey=trusted_pubkey,
                 trust_store=effective_store,
             )
-            if not (c_res.valid and c_res.trusted_signer and c_res.status == STATUS_VALID_AND_TRUSTED):
-                mismatches.append(
-                    f"Custody chain authentication failed (status={c_res.status})"
-                )
-            else:
-                acq_entries = [
-                    e
-                    for e in chain.list_entries()
-                    if e.action == "EVIDENCE_ACQUIRED" and e.evidence_id == evidence_id
-                ]
-                if not acq_entries:
+            chain_trusted = bool(
+                c_res.valid and c_res.trusted_signer and c_res.status == STATUS_VALID_AND_TRUSTED
+            )
+            if provenance_source == PROVENANCE_MIGRATED_CUSTODY_MATCHED:
+                if not chain_trusted:
                     mismatches.append(
-                        "Missing signed EVIDENCE_ACQUIRED custody entry for migrated evidence"
+                        f"Custody chain authentication failed (status={c_res.status})"
                     )
                 else:
-                    d = acq_entries[-1].details
-                    if (
-                        str(d.get("sha256", "")) != rec.sha256
-                        or str(d.get("blake2b", "")) != rec.blake2b
-                        or int(d.get("size_bytes", -1)) != rec.size_bytes
-                    ):
+                    acq_entries = [
+                        e
+                        for e in chain.list_entries()
+                        if e.action == "EVIDENCE_ACQUIRED" and e.evidence_id == evidence_id
+                    ]
+                    if not acq_entries:
                         mismatches.append(
-                            "Database hashes do not match authenticated EVIDENCE_ACQUIRED custody entry"
+                            "Missing signed EVIDENCE_ACQUIRED custody entry for migrated evidence"
                         )
                     else:
-                        custody_authenticated = True
+                        d = acq_entries[-1].details
+                        if (
+                            str(d.get("sha256", "")) != rec.sha256
+                            or str(d.get("blake2b", "")) != rec.blake2b
+                            or int(d.get("size_bytes", -1)) != rec.size_bytes
+                        ):
+                            mismatches.append(
+                                "Database hashes do not match authenticated EVIDENCE_ACQUIRED custody entry"
+                            )
+                        else:
+                            custody_authenticated = True
+            elif provenance_source == PROVENANCE_ACQUISITION_SIGNED:
+                custody_authenticated = chain_trusted
 
     passed = len(mismatches) == 0
     verified_at = utc_now_iso()
     if not passed:
         new_status = STATUS_TAMPER_DETECTED
+        verification_summary = SUMMARY_FAILED_TAMPER
+        action = "EVIDENCE_VERIFY_TAMPER_DETECTED"
     elif provenance_source == PROVENANCE_MIGRATED_DB_ONLY and image_path_override is None:
         # CRITICAL: Never promote DB-only provenance to VERIFIED_OK or authenticated custody
         new_status = STATUS_VERIFIED_DB_ONLY
+        verification_summary = SUMMARY_PHYSICAL_WITHOUT_CUSTODY
+        action = "EVIDENCE_VERIFY_DB_ONLY_PASS"
     else:
         new_status = STATUS_VERIFIED_OK
+        verification_summary = (
+            SUMMARY_PHYSICAL_WITH_CUSTODY
+            if custody_authenticated
+            else SUMMARY_PHYSICAL_WITHOUT_CUSTODY
+        )
+        action = "EVIDENCE_VERIFY_PASS"
 
-    action = "EVIDENCE_VERIFY_PASS" if passed else "EVIDENCE_VERIFY_TAMPER_DETECTED"
     kp = workspace.load_signing_keypair()
 
     with workspace.connect() as conn:
@@ -506,6 +535,7 @@ def verify_evidence_image(
                 "checked_path": str(target_path),
                 "passed": passed,
                 "verification_status": new_status,
+                "verification_summary": verification_summary,
                 "provenance_source": provenance_source,
                 "authenticated_custody": custody_authenticated,
                 "expected_sha256": rec.sha256,
@@ -533,4 +563,8 @@ def verify_evidence_image(
         verified_at=verified_at,
         custody_seq=entry.seq,
         mismatches=mismatches,
+        verification_status=new_status,
+        provenance_source=provenance_source,
+        authenticated_custody=custody_authenticated,
+        verification_summary=verification_summary,
     )
