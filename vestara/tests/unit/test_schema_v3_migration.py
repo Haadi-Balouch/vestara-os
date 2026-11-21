@@ -37,6 +37,7 @@ from vestara.case.migration import (
     ASSURANCE_INCOMPLETE_OR_FAILED,
     ASSURANCE_LEGACY_FAIL_STOP_INFERRED,
     ASSURANCE_LEGACY_UNKNOWN,
+    PROVENANCE_ACQUISITION_SIGNED,
     PROVENANCE_MIGRATED_CUSTODY_MATCHED,
     PROVENANCE_MIGRATED_DB_ONLY,
     STATUS_INCOMPLETE_FAILED,
@@ -60,7 +61,7 @@ from vestara.common.ed25519 import SigningKeyPair, TrustedKeyStore
 from vestara.common.hashing import blake2b_256_hex, sha256_hex
 from vestara.common.time import utc_now_iso
 from vestara.evidence.custody import CustodyChain
-from vestara.evidence.verify import verify_evidence_image
+from vestara.evidence.verify import acquire_into_case, verify_evidence_image
 
 # Authentic v0.1.0 Schema v1 SQL (no schema_migrations table; 12 evidence_items columns)
 V1_SCHEMA_SQL = """
@@ -1770,6 +1771,255 @@ class TestSchemaV3Migration(unittest.TestCase):
                 self._snapshot_db_structure(db_path)["schema_versions"], [2, 3]
             )
             self.assertEqual(len(ws.list_evidence_segments()), 2)
+
+    # ---- 21. F1: Acquisition-Signed Per-Evidence Custody Authentication -----
+
+    def test_21_f1_acquisition_signed_per_evidence_custody_authentication(self) -> None:
+        # 21a. Valid trusted chain + matching EVIDENCE_ACQUIRED event -> authenticated_custody=True
+        case_ok = self.tmp_dir / "f1-acq-ok"
+        ws_ok, kp_ok = CaseWorkspace.initialize(
+            root_dir=case_ok,
+            case_id="CASE-F1-OK",
+            examiner="Examiner Alice",
+            key_store_dir=self.keystore_dir,
+        )
+        store_ok = TrustedKeyStore(self.keystore_dir)
+        store_ok.add_key(kp_ok.public_key_hex, label="F1-OK-Key")
+
+        src_ok = self.tmp_dir / "f1_src_ok.raw"
+        src_ok.write_bytes(b"F1-AUTHENTICATED-ACQ-DATA-" * 64)
+        acquire_into_case(
+            workspace=ws_ok,
+            source_path=src_ok,
+            evidence_id="EV-ACQ-OK",
+            label="Legit Acquired Disk",
+            actor="Examiner Alice",
+        )
+
+        # Both verify_migrated_raw_evidence() and verify_evidence_image() must report authenticated custody
+        phys_ok = verify_migrated_raw_evidence(
+            case_ok,
+            evidence_id="EV-ACQ-OK",
+            key_store_dir=self.keystore_dir,
+            trust_store=store_ok,
+        )
+        self.assertEqual(len(phys_ok), 1)
+        self.assertTrue(phys_ok[0].passed)
+        self.assertTrue(phys_ok[0].authenticated_custody)
+        self.assertEqual(phys_ok[0].provenance_source, PROVENANCE_ACQUISITION_SIGNED)
+        self.assertEqual(phys_ok[0].verification_status, STATUS_VERIFIED_OK)
+        self.assertEqual(phys_ok[0].verification_summary, SUMMARY_PHYSICAL_WITH_CUSTODY)
+
+        rep_ok = verify_evidence_image(
+            ws_ok, "EV-ACQ-OK", actor="Examiner Alice", trust_store=store_ok
+        )
+        self.assertTrue(rep_ok.passed)
+        self.assertTrue(rep_ok.authenticated_custody)
+        self.assertEqual(rep_ok.provenance_source, PROVENANCE_ACQUISITION_SIGNED)
+        self.assertEqual(rep_ok.verification_status, STATUS_VERIFIED_OK)
+        self.assertEqual(rep_ok.verification_summary, SUMMARY_PHYSICAL_WITH_CUSTODY)
+
+        # 21b. Valid trusted chain WITHOUT an EVIDENCE_ACQUIRED event for EV-FORGED-01
+        forged_payload = b"FORGED-ROW-NO-CUSTODY-EVENT-" * 32
+        forged_file = case_ok / "evidence" / "EV-FORGED-01.raw"
+        forged_file.write_bytes(forged_payload)
+        f_sha = sha256_hex(forged_payload)
+        f_b2b = blake2b_256_hex(forged_payload)
+        f_sz = len(forged_payload)
+        ts = utc_now_iso()
+        with ws_ok.connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO evidence_items (
+                    evidence_id, label, source_path, image_path, size_bytes,
+                    sha256, blake2b, acquisition_mode, protection_state,
+                    acquired_at, verification_status, image_format,
+                    container_relpath, segment_count, total_container_bytes,
+                    acquired_stream_sha256, acquired_stream_blake2b, read_error_assurance
+                ) VALUES (?, 'Forged', '/dev/sdc', ?, ?, ?, ?, 'offline',
+                          'KERNEL_EVIDENCE_LOCKED_RO', ?, 'VERIFIED_AT_ACQUISITION', 'raw',
+                          'evidence/EV-FORGED-01.raw', 1, ?, ?, ?, 'VERIFIED_ZERO_ERRORS')
+                """,
+                ("EV-FORGED-01", str(forged_file), f_sz, f_sha, f_b2b, ts, f_sz, f_sha, f_b2b),
+            )
+            conn.execute(
+                """
+                INSERT INTO evidence_segments (
+                    evidence_id, segment_index, segment_filename, segment_relpath,
+                    size_bytes, sha256, blake2b, provenance_source, verification_status
+                ) VALUES ('EV-FORGED-01', 1, 'EV-FORGED-01.raw', 'evidence/EV-FORGED-01.raw',
+                          ?, ?, ?, 'ACQUISITION_CUSTODY_SIGNED', 'VERIFIED_AT_ACQUISITION')
+                """,
+                (f_sz, f_sha, f_b2b),
+            )
+
+        # Custody chain is STILL globally VALID_AND_TRUSTED, yet EV-FORGED-01 has NO EVIDENCE_ACQUIRED event!
+        phys_noev = verify_migrated_raw_evidence(
+            case_ok,
+            evidence_id="EV-FORGED-01",
+            key_store_dir=self.keystore_dir,
+            trust_store=store_ok,
+            update_db=False,
+        )
+        self.assertFalse(phys_noev[0].passed)
+        self.assertFalse(phys_noev[0].authenticated_custody)
+        self.assertEqual(phys_noev[0].verification_status, STATUS_TAMPER_DETECTED)
+        self.assertEqual(phys_noev[0].verification_summary, SUMMARY_FAILED_TAMPER)
+        self.assertTrue(any("Missing signed EVIDENCE_ACQUIRED" in m for m in phys_noev[0].mismatches))
+
+        rep_noev = verify_evidence_image(
+            ws_ok, "EV-FORGED-01", actor="Examiner Alice", trust_store=store_ok
+        )
+        self.assertFalse(rep_noev.passed)
+        self.assertFalse(rep_noev.authenticated_custody)
+        self.assertEqual(rep_noev.verification_status, STATUS_TAMPER_DETECTED)
+        self.assertEqual(rep_noev.verification_summary, SUMMARY_FAILED_TAMPER)
+        self.assertTrue(any("Missing signed EVIDENCE_ACQUIRED" in m for m in rep_noev.mismatches))
+
+        # 21c. Matching evidence_id, valid trusted chain, but mismatched sha256, blake2b, OR size_bytes
+        for mismatch_field in ("sha256", "blake2b", "size_bytes"):
+            case_m = self.tmp_dir / f"f1-mismatch-{mismatch_field}"
+            ws_m, kp_m = CaseWorkspace.initialize(
+                root_dir=case_m,
+                case_id=f"CASE-F1-{mismatch_field.upper()}",
+                examiner="Examiner Alice",
+                key_store_dir=self.keystore_dir,
+            )
+            store_m = TrustedKeyStore(self.keystore_dir)
+            store_m.add_key(kp_m.public_key_hex, label=f"F1-{mismatch_field}")
+
+            real_bytes = f"REAL-SIGNED-BYTES-{mismatch_field}-".encode() * 32
+            alt_bytes = f"ALT-SUBSTITUTED-BYTES-{mismatch_field}-".encode() * 32
+            if mismatch_field == "size_bytes":
+                alt_bytes = real_bytes + b"EXTRA_TAIL"
+
+            # Record a genuinely signed EVIDENCE_ACQUIRED with the mismatched field while
+            # the DB row, segment row, and physical file agree on `real_bytes`
+            ev_path = case_m / "evidence" / "EV-MIS-01.raw"
+            ev_path.write_bytes(real_bytes)
+            r_sha = sha256_hex(real_bytes)
+            r_b2b = blake2b_256_hex(real_bytes)
+            r_sz = len(real_bytes)
+            signed_sha = sha256_hex(alt_bytes) if mismatch_field == "sha256" else r_sha
+            signed_b2b = blake2b_256_hex(alt_bytes) if mismatch_field == "blake2b" else r_b2b
+            signed_sz = len(alt_bytes) if mismatch_field == "size_bytes" else r_sz
+            ts_m = utc_now_iso()
+
+            with ws_m.connect() as conn:
+                conn.execute(
+                    """
+                    INSERT INTO evidence_items (
+                        evidence_id, label, source_path, image_path, size_bytes,
+                        sha256, blake2b, acquisition_mode, protection_state,
+                        acquired_at, verification_status, image_format,
+                        container_relpath, segment_count, total_container_bytes,
+                        acquired_stream_sha256, acquired_stream_blake2b, read_error_assurance
+                    ) VALUES ('EV-MIS-01', 'Mismatch Test', '/dev/sdd', ?, ?, ?, ?, 'offline',
+                              'KERNEL_EVIDENCE_LOCKED_RO', ?, 'VERIFIED_AT_ACQUISITION', 'raw',
+                              'evidence/EV-MIS-01.raw', 1, ?, ?, ?, 'VERIFIED_ZERO_ERRORS')
+                    """,
+                    (str(ev_path), r_sz, r_sha, r_b2b, ts_m, r_sz, r_sha, r_b2b),
+                )
+                conn.execute(
+                    """
+                    INSERT INTO evidence_segments (
+                        evidence_id, segment_index, segment_filename, segment_relpath,
+                        size_bytes, sha256, blake2b, provenance_source, verification_status
+                    ) VALUES ('EV-MIS-01', 1, 'EV-MIS-01.raw', 'evidence/EV-MIS-01.raw',
+                              ?, ?, ?, 'ACQUISITION_CUSTODY_SIGNED', 'VERIFIED_AT_ACQUISITION')
+                    """,
+                    (r_sz, r_sha, r_b2b),
+                )
+                chain = CustodyChain(conn)
+                chain.append_entry(
+                    actor="Examiner Alice",
+                    action="EVIDENCE_ACQUIRED",
+                    evidence_id="EV-MIS-01",
+                    details={
+                        "label": "Mismatch Test",
+                        "image_path": str(ev_path),
+                        "size_bytes": signed_sz,
+                        "sha256": signed_sha,
+                        "blake2b": signed_b2b,
+                    },
+                    timestamp=ts_m,
+                )
+                chain.create_checkpoint(kp_m, timestamp=ts_m)
+
+            # Both helpers must reject authenticated custody and report TAMPER_DETECTED
+            phys_m = verify_migrated_raw_evidence(
+                case_m,
+                evidence_id="EV-MIS-01",
+                key_store_dir=self.keystore_dir,
+                trust_store=store_m,
+                update_db=False,
+            )
+            self.assertFalse(phys_m[0].passed, f"Expected failure on {mismatch_field}")
+            self.assertFalse(phys_m[0].authenticated_custody)
+            self.assertEqual(phys_m[0].verification_status, STATUS_TAMPER_DETECTED)
+            self.assertTrue(
+                any(mismatch_field in m for m in phys_m[0].mismatches),
+                f"Expected {mismatch_field} mismatch message, got {phys_m[0].mismatches}",
+            )
+
+            rep_m = verify_evidence_image(
+                ws_m, "EV-MIS-01", actor="Examiner Alice", trust_store=store_m
+            )
+            self.assertFalse(rep_m.passed, f"Expected failure on {mismatch_field}")
+            self.assertFalse(rep_m.authenticated_custody)
+            self.assertEqual(rep_m.verification_status, STATUS_TAMPER_DETECTED)
+            self.assertTrue(
+                any(mismatch_field in m for m in rep_m.mismatches),
+                f"Expected {mismatch_field} mismatch message, got {rep_m.mismatches}",
+            )
+
+    # ---- 22. F2: Internal Migration Utility Auditability Classification -----
+
+    def test_22_f2_verify_migrated_raw_evidence_internal_auditability(self) -> None:
+        case_dir, kp, store = self._create_legacy_case("f2-auditability", schema_version=2)
+        self._add_legacy_raw_evidence(
+            case_dir,
+            kp,
+            schema_version=2,
+            evidence_id="EV-F2-01",
+            filename="EV-F2-01.raw",
+            payload=b"F2-INTERNAL-UTILITY-CHECK-" * 64,
+            include_f7_started=True,
+        )
+        migrate_case_database_v3(case_dir, key_store_dir=self.keystore_dir, trust_store=store)
+        before_snap = self._snapshot_db_structure(case_dir / "case.sqlite")
+
+        # Internal utility must mark journaled_in_custody=False and leave custody tables untouched
+        phys = verify_migrated_raw_evidence(
+            case_dir, key_store_dir=self.keystore_dir, trust_store=store, update_db=True
+        )
+        self.assertEqual(len(phys), 1)
+        self.assertTrue(phys[0].passed)
+        self.assertFalse(phys[0].journaled_in_custody)
+        self.assertFalse(phys[0].to_dict()["journaled_in_custody"])
+
+        after_phys_snap = self._snapshot_db_structure(case_dir / "case.sqlite")
+        self.assertEqual(before_snap["custody_journal"], after_phys_snap["custody_journal"])
+        self.assertEqual(before_snap["custody_checkpoints"], after_phys_snap["custody_checkpoints"])
+
+        ws = CaseWorkspace(case_dir, key_store_dir=self.keystore_dir)
+        last_meta = json.loads(ws.get_evidence("EV-F2-01").e01_metadata_json)["last_physical_verify"]
+        self.assertEqual(last_meta["verification_kind"], "INTERNAL_MIGRATION_PHYSICAL_CHECK")
+        self.assertFalse(last_meta["journaled_in_custody"])
+
+        # Auditable examiner operation (verify_evidence_image) appends a signed custody entry + checkpoint
+        rep = verify_evidence_image(ws, "EV-F2-01", actor="Examiner Alice", trust_store=store)
+        self.assertTrue(rep.passed)
+        self.assertTrue(rep.authenticated_custody)
+        after_examiner_snap = self._snapshot_db_structure(case_dir / "case.sqlite")
+        self.assertEqual(
+            len(after_examiner_snap["custody_journal"]),
+            len(before_snap["custody_journal"]) + 1,
+        )
+        self.assertEqual(
+            len(after_examiner_snap["custody_checkpoints"]),
+            len(before_snap["custody_checkpoints"]) + 1,
+        )
 
 
 if __name__ == "__main__":
