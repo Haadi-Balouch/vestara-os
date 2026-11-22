@@ -56,6 +56,7 @@ from vestara.evidence.durability import (
     commit_intent_filename,
     compute_evidence_manifest_sha256,
     final_dir_name,
+    list_evidence_dir_safe,
     marker_temp_filename,
     parse_evidence_dir_entry,
     pending_db_record_filename,
@@ -663,6 +664,95 @@ class TestLocksQuarantineAndTempCleanup(unittest.TestCase):
                 ("quarantine_nonce", "ev-q"),
             ],
         )
+
+    @unittest.skipUnless(IS_LINUX, "Requires Linux O_DIRECTORY | O_NOFOLLOW symlink containment")
+    def test_r8_linux_symlinked_evidence_dir_rejected_without_touching_external_target(self) -> None:
+        """Makes case/evidence a symlink to an external directory and verifies that
+        promotion, marker reads/writes/unlinks, stale-temp cleanup, listing, and quarantine
+        ALL reject it with UnsafeEvidencePathError without modifying the external target."""
+        ext_dir = Path(tempfile.mkdtemp(prefix="vestara_ext_target_"))
+        try:
+            # Populate external target with staging dir, valid marker, and stale .tmp file.
+            ext_staging = ext_dir / staging_dir_name("ev-ext")
+            ext_staging.mkdir()
+            (ext_staging / "image.E01").write_bytes(b"external-segment-bytes")
+
+            ext_marker = ext_dir / commit_intent_filename("ev-ext")
+            ext_marker.write_bytes(canonical_json_bytes(_sample_commit_intent("ev-ext")))
+
+            ext_tmp = ext_dir / marker_temp_filename("ev-ext", "b" * 32)
+            ext_tmp.write_text("external-stale-temp", encoding="utf-8")
+
+            def _snap_dir(d: Path) -> dict[str, str | bytes]:
+                out: dict[str, str | bytes] = {}
+                for root, dirs, files in os.walk(d):
+                    dirs.sort()
+                    files.sort()
+                    rel_root = Path(root).relative_to(d).as_posix()
+                    for dn in dirs:
+                        rel = dn if rel_root == "." else f"{rel_root}/{dn}"
+                        out[f"D:{rel}"] = "DIR"
+                    for fn in files:
+                        rel = fn if rel_root == "." else f"{rel_root}/{fn}"
+                        out[f"F:{rel}"] = (Path(root) / fn).read_bytes()
+                return out
+
+            before_snap = _snap_dir(ext_dir)
+
+            # Replace case/evidence with a symlink pointing to the external directory.
+            self.ev_dir.rmdir()
+            os.symlink(ext_dir, self.ev_dir)
+
+            with CaseLifecycleLock(self.case_dir) as lock:
+                with self.assertRaises(UnsafeEvidencePathError):
+                    promote_staging_directory_durable(
+                        self.ev_dir,
+                        "ev-ext",
+                        expected_segment_filenames=["image.E01"],
+                        lock=lock,
+                    )
+                with self.assertRaises(UnsafeEvidencePathError):
+                    read_durable_marker(
+                        self.ev_dir,
+                        commit_intent_filename("ev-ext"),
+                        marker_type=MARKER_TYPE_COMMIT_INTENT,
+                        expected_evidence_id="ev-ext",
+                    )
+                with self.assertRaises(UnsafeEvidencePathError):
+                    write_atomic_durable_marker(
+                        self.ev_dir,
+                        "ev-ext2",
+                        MARKER_TYPE_COMMIT_INTENT,
+                        _sample_commit_intent("ev-ext2"),
+                    )
+                with self.assertRaises(UnsafeEvidencePathError):
+                    unlink_durable_marker(self.ev_dir, commit_intent_filename("ev-ext"))
+                with self.assertRaises(UnsafeEvidencePathError):
+                    cleanup_stale_marker_temps(self.ev_dir, lock=lock)
+                with self.assertRaises(UnsafeEvidencePathError):
+                    quarantine_evidence_directory(
+                        self.ev_dir, "ev-ext", staging_dir_name("ev-ext"), lock=lock
+                    )
+                with self.assertRaises(UnsafeEvidencePathError):
+                    list_evidence_dir_safe(self.ev_dir)
+
+            # External target directory must be 100% untouched!
+            self.assertEqual(_snap_dir(ext_dir), before_snap)
+
+            # Also verify a dangling symlink at case/evidence is rejected (not treated as ENOENT).
+            self.ev_dir.unlink()
+            os.symlink(ext_dir / "nonexistent_dir", self.ev_dir)
+            with CaseLifecycleLock(self.case_dir) as lock:
+                with self.assertRaises(UnsafeEvidencePathError):
+                    list_evidence_dir_safe(self.ev_dir)
+                with self.assertRaises(UnsafeEvidencePathError):
+                    cleanup_stale_marker_temps(self.ev_dir, lock=lock)
+        finally:
+            if self.ev_dir.is_symlink():
+                self.ev_dir.unlink()
+                self.ev_dir.mkdir()
+            import shutil
+            shutil.rmtree(ext_dir, ignore_errors=True)
 
     @unittest.skipUnless(IS_LINUX, "Requires Linux fork() and kernel flock semantics")
     def test_d4_linux_at_fork_closes_tracked_lock_fd(self) -> None:

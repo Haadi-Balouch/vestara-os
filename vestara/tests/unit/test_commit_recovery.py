@@ -73,10 +73,12 @@ from vestara.evidence.durability import (
     MARKER_TYPE_INDETERMINATE,
     MARKER_TYPE_PENDING_DB_RECORD,
     PROVENANCE_ACQUISITION_SIGNED,
+    UnsafeEvidencePathError,
     commit_intent_filename,
     compute_evidence_manifest_sha256,
     final_dir_name,
     indeterminate_marker_filename,
+    marker_temp_filename,
     pending_db_record_filename,
     quarantine_dir_name,
     staging_dir_name,
@@ -1445,6 +1447,53 @@ commit_evidence_durable(
         self.assertTrue(item.segment_digests_verified)
         self.assertTrue((self.ev_dir / final_dir_name("ev-sigkill")).is_dir())
         self.assertTrue((self.ev_dir / commit_intent_filename("ev-sigkill")).is_file())
+
+    @unittest.skipUnless(IS_LINUX, "Requires Linux O_DIRECTORY | O_NOFOLLOW symlink containment")
+    def test_r8_linux_recovery_and_reconcile_reject_symlinked_evidence_dir(self) -> None:
+        """Verifies recover_interrupted_acquisitions() and reconcile_commit_state() refuse
+        a symlinked case/evidence directory without modifying the external target."""
+        import shutil
+
+        self._perform_clean_commit("ev-symrec")
+        ext_dir = Path(tempfile.mkdtemp(prefix="vestara_ext_rec_"))
+        try:
+            # Copy committed evidence dir & intent + add a stale .tmp file in external target.
+            shutil.copytree(self.ev_dir / final_dir_name("ev-symrec"), ext_dir / final_dir_name("ev-symrec"))
+            shutil.copy2(
+                self.ev_dir / commit_intent_filename("ev-symrec"),
+                ext_dir / commit_intent_filename("ev-symrec"),
+            )
+            ext_tmp = ext_dir / marker_temp_filename("ev-symrec", "c" * 32)
+            ext_tmp.write_text("must-not-be-deleted", encoding="utf-8")
+
+            # Replace case/evidence with a symlink to ext_dir.
+            shutil.rmtree(self.ev_dir)
+            os.symlink(ext_dir, self.ev_dir)
+
+            ext_before = sorted(os.listdir(ext_dir))
+            tmp_before = ext_tmp.read_bytes()
+
+            # Recovery must fail closed with UnsafeEvidencePathError BEFORE cleaning any .tmp in ext_dir!
+            with self.assertRaises(UnsafeEvidencePathError):
+                recover_interrupted_acquisitions(
+                    self.case_dir,
+                    actor="examiner-1",
+                    keypair=self.keypair,
+                    trusted_key_store=self.trust_store,
+                )
+            self.assertEqual(sorted(os.listdir(ext_dir)), ext_before)
+            self.assertEqual(ext_tmp.read_bytes(), tmp_before)
+
+            # Reconciliation must classify as INDETERMINATE (never follow case/evidence symlink!).
+            recon = reconcile_commit_state(self.case_dir, "ev-symrec", self.trust_store)
+            self.assertEqual(recon.outcome, CommitOutcome.INDETERMINATE)
+            self.assertEqual(sorted(os.listdir(ext_dir)), ext_before)
+            self.assertEqual(ext_tmp.read_bytes(), tmp_before)
+        finally:
+            if self.ev_dir.is_symlink():
+                self.ev_dir.unlink()
+                self.ev_dir.mkdir()
+            shutil.rmtree(ext_dir, ignore_errors=True)
 
 
 if __name__ == "__main__":

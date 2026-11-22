@@ -1239,18 +1239,87 @@ def _open_subdir_fd_posix(parent_fd: int, subdir_name: str) -> tuple[int, os.sta
         raise
 
 
-def _verify_dir_anchor_posix(dir_path: Path, expected_st: os.stat_result) -> None:
-    """Re-verify that `dir_path` still resolves to the exact `(st_dev, st_ino)` anchor."""
+def _anchor_evidence_dir_parts(evidence_dir: Path | str) -> tuple[Path, str, Path]:
+    """Split `evidence_dir` into `(case_dir, leaf_name, abs_evidence_path)` WITHOUT following symlinks.
+
+    Never calls `Path.resolve()` on `evidence_dir`, ensuring a symlinked `case/evidence`
+    is preserved as the literal child name opened relative to `case_dir_fd` with `O_NOFOLLOW`.
+    """
+    raw = Path(evidence_dir)
+    if ".." in raw.parts:
+        raise UnsafeEvidencePathError(f"evidence_dir must not contain '..': {evidence_dir!r}")
+    abs_path = Path(os.path.abspath(os.fspath(raw)))
+    leaf_name = abs_path.name
+    if not leaf_name or leaf_name in (".", "..") or "/" in leaf_name or "\\" in leaf_name:
+        raise UnsafeEvidencePathError(f"Invalid evidence_dir path: {evidence_dir!r}")
+    return abs_path.parent, leaf_name, abs_path
+
+
+def open_evidence_dir_anchored_posix(
+    evidence_dir: Path | str,
+) -> tuple[int, int, str, os.stat_result]:
+    """Open `case_dir_fd`, then open literal child `evidence` relative to it with `O_NOFOLLOW`.
+
+    Returns `(case_dir_fd, ev_fd, leaf_name, ev_st)`. Caller must close both `ev_fd` and
+    `case_dir_fd`. Rejects symlinked `case_dir` OR symlinked `evidence` (`ELOOP`) with
+    `UnsafeEvidencePathError`, and raises `FileNotFoundError` only on genuine `ENOENT`.
+    """
+    case_dir, leaf_name, _ = _anchor_evidence_dir_parts(evidence_dir)
+    case_dir_fd, _ = _open_dir_fd_posix(case_dir)
     try:
-        cur_st = os.lstat(dir_path)
+        ev_fd, ev_st = _open_subdir_fd_posix(case_dir_fd, leaf_name)
+        return case_dir_fd, ev_fd, leaf_name, ev_st
+    except Exception:
+        os.close(case_dir_fd)
+        raise
+
+
+def verify_evidence_dir_anchor_posix(
+    case_dir_fd: int,
+    leaf_name: str,
+    expected_st: os.stat_result,
+) -> None:
+    """Re-verify via `lstat(leaf_name, dir_fd=case_dir_fd)` that `evidence/` kept its identity."""
+    try:
+        cur_st = os.lstat(leaf_name, dir_fd=case_dir_fd)
     except OSError as exc:
-        raise UnsafeEvidencePathError(f"Anchor directory disappeared or unreadable: {dir_path}") from exc
+        raise UnsafeEvidencePathError(
+            f"Anchor evidence directory disappeared or unreadable: {leaf_name!r}"
+        ) from exc
     if not stat_mod.S_ISDIR(cur_st.st_mode):
-        raise UnsafeEvidencePathError(f"Anchor directory replaced by non-directory: {dir_path}")
+        raise UnsafeEvidencePathError(
+            f"Anchor evidence directory replaced by non-directory: {leaf_name!r}"
+        )
     if (cur_st.st_dev, cur_st.st_ino) != (expected_st.st_dev, expected_st.st_ino):
         raise UnsafeEvidencePathError(
-            f"Anchor directory identity changed during operation: {dir_path}"
+            f"Anchor evidence directory identity changed during operation: {leaf_name!r}"
         )
+
+
+def list_evidence_dir_safe(evidence_dir: Path | str) -> list[str] | None:
+    """Safely list entries of `evidence_dir` without following symlinks on `evidence/`.
+
+    Returns `None` ONLY if `evidence_dir` genuinely does not exist (`ENOENT`); raises
+    `UnsafeEvidencePathError` if `evidence_dir` (or its parent case dir) is a symlink
+    or non-directory.
+    """
+    _, _, ev_path = _anchor_evidence_dir_parts(evidence_dir)
+    if os.name == "posix":
+        try:
+            case_dir_fd, ev_fd, _, _ = open_evidence_dir_anchored_posix(ev_path)
+        except FileNotFoundError:
+            return None
+        try:
+            return sorted(os.listdir(ev_fd))
+        finally:
+            os.close(ev_fd)
+            os.close(case_dir_fd)
+
+    try:
+        _check_windows_non_symlink_dir(ev_path)
+    except FileNotFoundError:
+        return None
+    return sorted(os.listdir(ev_path))
 
 
 def _do_fsync(fd: int, fsync_fn: Callable[[int], None] | None) -> None:
@@ -1520,9 +1589,9 @@ def promote_staging_directory_durable(
     - Barrier 4: `os.fsync(evidence_dir_fd)` + post-op anchor recheck.
     """
     eid = validate_evidence_id(evidence_id)
-    ev_dir = Path(evidence_dir).resolve()
+    case_dir, _, ev_dir = _anchor_evidence_dir_parts(evidence_dir)
     if lock is not None:
-        lock.assert_held_for(ev_dir.parent)
+        lock.assert_held_for(case_dir)
 
     staging_name = staging_dir_name(eid)
     final_name = final_dir_name(eid)
@@ -1573,7 +1642,7 @@ def _promote_staging_posix(
     renameat2_fn: Callable[[int, str, int, str, int], None] | None,
     after_barrier_hook: Callable[[str], None] | None,
 ) -> PromotionResult:
-    ev_fd, ev_st = _open_dir_fd_posix(ev_dir)
+    case_dir_fd, ev_fd, leaf_name, ev_st = open_evidence_dir_anchored_posix(ev_dir)
     staging_fd: int | None = None
     try:
         staging_fd, staging_st = _open_subdir_fd_posix(ev_fd, staging_name)
@@ -1661,7 +1730,7 @@ def _promote_staging_posix(
 
         # Barrier 4: fsync evidence_dir_fd + post-op anchor recheck.
         _do_fsync(ev_fd, fsync_fn)
-        _verify_dir_anchor_posix(ev_dir, ev_st)
+        verify_evidence_dir_anchor_posix(case_dir_fd, leaf_name, ev_st)
         final_st = os.lstat(final_name, dir_fd=ev_fd)
         if not stat_mod.S_ISDIR(final_st.st_mode) or (final_st.st_dev, final_st.st_ino) != (
             staging_st.st_dev,
@@ -1686,6 +1755,7 @@ def _promote_staging_posix(
         if staging_fd is not None:
             os.close(staging_fd)
         os.close(ev_fd)
+        os.close(case_dir_fd)
 
 
 def _promote_staging_windows(  # pragma: no cover - Windows developer host only
@@ -1851,9 +1921,9 @@ def read_durable_marker(
 ) -> dict[str, Any]:
     """Read and strictly validate a canonical marker file inside `evidence_dir`."""
     eid = validate_evidence_id(expected_evidence_id)
-    ev_dir = Path(evidence_dir).resolve()
+    _, _, ev_dir = _anchor_evidence_dir_parts(evidence_dir)
     if os.name == "posix":
-        ev_fd, _ = _open_dir_fd_posix(ev_dir)
+        case_dir_fd, ev_fd, _, _ = open_evidence_dir_anchored_posix(ev_dir)
         try:
             return read_durable_marker_at(
                 ev_fd,
@@ -1863,6 +1933,7 @@ def read_durable_marker(
             )
         finally:
             os.close(ev_fd)
+            os.close(case_dir_fd)
 
     # Windows developer-host compatibility path.
     _check_windows_non_symlink_dir(ev_dir)
@@ -1907,11 +1978,11 @@ def write_atomic_durable_marker(
     validated = validate_marker_payload(payload, marker_type=marker_type, expected_evidence_id=eid)
     target_filename = marker_filename_for_type(eid, marker_type)
     raw_bytes = canonical_json_bytes(validated)
-    ev_dir = Path(evidence_dir).resolve()
+    _, _, ev_dir = _anchor_evidence_dir_parts(evidence_dir)
     tmp_name = marker_temp_filename(eid)
 
     if os.name == "posix":
-        ev_fd, ev_st = _open_dir_fd_posix(ev_dir)
+        case_dir_fd, ev_fd, leaf_name, ev_st = open_evidence_dir_anchored_posix(ev_dir)
         tmp_created = False
         try:
             open_flags = os.O_CREAT | os.O_EXCL | os.O_WRONLY | os.O_NOFOLLOW | os.O_CLOEXEC
@@ -1961,7 +2032,7 @@ def write_atomic_durable_marker(
                 )
 
             _do_fsync(ev_fd, fsync_fn)
-            _verify_dir_anchor_posix(ev_dir, ev_st)
+            verify_evidence_dir_anchor_posix(case_dir_fd, leaf_name, ev_st)
             return MarkerWriteResult(
                 marker_type=marker_type,
                 marker_relpath=f"evidence/{target_filename}",
@@ -1975,6 +2046,7 @@ def write_atomic_durable_marker(
                 except OSError:
                     pass
             os.close(ev_fd)
+            os.close(case_dir_fd)
 
     # Windows developer-host compatibility path.
     _check_windows_non_symlink_dir(ev_dir)
@@ -2058,12 +2130,12 @@ def unlink_durable_marker(
     and the subsequent `fsync_fn` raises, the exception propagates cleanly so crash-recovery
     idempotency tests can exercise post-unlink dir-`fsync` failures.
     """
-    ev_dir = Path(evidence_dir).resolve()
+    _, _, ev_dir = _anchor_evidence_dir_parts(evidence_dir)
     if "/" in marker_filename or "\\" in marker_filename or ".." in marker_filename:
         raise UnsafeEvidencePathError(f"Unsafe marker filename: {marker_filename!r}")
 
     if os.name == "posix":
-        ev_fd, ev_st = _open_dir_fd_posix(ev_dir)
+        case_dir_fd, ev_fd, leaf_name, ev_st = open_evidence_dir_anchored_posix(ev_dir)
         try:
             try:
                 l_st = os.lstat(marker_filename, dir_fd=ev_fd)
@@ -2078,10 +2150,11 @@ def unlink_durable_marker(
             except FileNotFoundError:
                 return False
             _do_fsync(ev_fd, fsync_fn)
-            _verify_dir_anchor_posix(ev_dir, ev_st)
+            verify_evidence_dir_anchor_posix(case_dir_fd, leaf_name, ev_st)
             return True
         finally:
             os.close(ev_fd)
+            os.close(case_dir_fd)
 
     _check_windows_non_symlink_dir(ev_dir)
     target = ev_dir / marker_filename
@@ -2115,14 +2188,14 @@ def cleanup_stale_marker_temps(
 
     Zero age heuristics: safety comes strictly from per-case lock serialization.
     """
-    ev_dir = Path(evidence_dir).resolve()
+    case_dir, _, ev_dir = _anchor_evidence_dir_parts(evidence_dir)
     if lock is None:
         raise CaseLockError("cleanup_stale_marker_temps requires an actively held CaseLifecycleLock")
-    lock.assert_held_for(ev_dir.parent)
+    lock.assert_held_for(case_dir)
 
     removed: list[str] = []
     if os.name == "posix":
-        ev_fd, ev_st = _open_dir_fd_posix(ev_dir)
+        case_dir_fd, ev_fd, leaf_name, ev_st = open_evidence_dir_anchored_posix(ev_dir)
         try:
             for name in sorted(os.listdir(ev_fd)):
                 parsed = parse_evidence_dir_entry(name)
@@ -2140,9 +2213,10 @@ def cleanup_stale_marker_temps(
                 removed.append(name)
             if removed:
                 _do_fsync(ev_fd, fsync_fn)
-                _verify_dir_anchor_posix(ev_dir, ev_st)
+                verify_evidence_dir_anchor_posix(case_dir_fd, leaf_name, ev_st)
         finally:
             os.close(ev_fd)
+            os.close(case_dir_fd)
         return removed
 
     _check_windows_non_symlink_dir(ev_dir)
@@ -2182,9 +2256,9 @@ def quarantine_evidence_directory(
     (discoverable deterministically without guessing nonces) followed by dir `fsync`.
     """
     eid = validate_evidence_id(evidence_id)
-    ev_dir = Path(evidence_dir).resolve()
+    case_dir, _, ev_dir = _anchor_evidence_dir_parts(evidence_dir)
     if lock is not None:
-        lock.assert_held_for(ev_dir.parent)
+        lock.assert_held_for(case_dir)
 
     allowed_sources = {staging_dir_name(eid), final_dir_name(eid)}
     if source_dirname not in allowed_sources:
@@ -2196,7 +2270,7 @@ def quarantine_evidence_directory(
     gen_nonce = nonce_generator if nonce_generator is not None else (lambda: secrets.token_hex(8))
 
     if os.name == "posix":
-        ev_fd, ev_st = _open_dir_fd_posix(ev_dir)
+        case_dir_fd, ev_fd, leaf_name, ev_st = open_evidence_dir_anchored_posix(ev_dir)
         try:
             # Verify source is a real non-symlink directory before renaming.
             src_fd, src_st = _open_subdir_fd_posix(ev_fd, source_dirname)
@@ -2240,7 +2314,7 @@ def quarantine_evidence_directory(
                     )
 
             _do_fsync(ev_fd, fsync_fn)
-            _verify_dir_anchor_posix(ev_dir, ev_st)
+            verify_evidence_dir_anchor_posix(case_dir_fd, leaf_name, ev_st)
             return QuarantineResult(
                 evidence_id=eid,
                 source_relpath=f"evidence/{source_dirname}",
@@ -2249,6 +2323,7 @@ def quarantine_evidence_directory(
             )
         finally:
             os.close(ev_fd)
+            os.close(case_dir_fd)
 
     # Windows developer-host compatibility path.
     _check_windows_non_symlink_dir(ev_dir)

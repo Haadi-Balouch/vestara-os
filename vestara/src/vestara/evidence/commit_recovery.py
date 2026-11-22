@@ -84,7 +84,9 @@ from vestara.evidence.durability import (
     is_hex64,
     is_strict_int,
     is_valid_quarantine_relpath,
+    list_evidence_dir_safe,
     markers_agree_on_expected_manifest,
+    open_evidence_dir_anchored_posix,
     parse_evidence_dir_entry,
     parse_strict_json,
     pending_db_record_filename,
@@ -650,14 +652,14 @@ def _revalidate_on_disk_final_dir(
     expected_by_name = {seg["segment_filename"]: seg for seg in expected_segments}
 
     if os.name == "posix":
+        case_dir_fd: int | None = None
         ev_fd: int | None = None
         final_fd: int | None = None
         try:
             try:
-                ev_fd = os.open(evidence_dir, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC)
-                ev_st = os.fstat(ev_fd)
-            except OSError as exc:
-                return (False, f"Cannot open evidence directory: {exc}")
+                case_dir_fd, ev_fd, _, ev_st = open_evidence_dir_anchored_posix(evidence_dir)
+            except (UnsafeEvidencePathError, OSError) as exc:
+                return (False, f"Cannot safely open evidence directory: {exc}")
             try:
                 final_fd = os.open(
                     final_name,
@@ -715,8 +717,16 @@ def _revalidate_on_disk_final_dir(
                 os.close(final_fd)
             if ev_fd is not None:
                 os.close(ev_fd)
+            if case_dir_fd is not None:
+                os.close(case_dir_fd)
 
     # Windows developer-host compatibility path.
+    try:
+        ev_lst = os.lstat(evidence_dir)
+    except OSError as exc:
+        return (False, f"Evidence directory missing or unreadable ({evidence_dir}): {exc}")
+    if stat_mod.S_ISLNK(ev_lst.st_mode) or not stat_mod.S_ISDIR(ev_lst.st_mode):
+        return (False, f"Evidence directory {evidence_dir} is a symlink or non-directory")
     final_path = evidence_dir / final_name
     try:
         l_st = os.lstat(final_path)
@@ -1371,10 +1381,11 @@ def _record_incomplete_failed_transaction(
 def _discover_quarantine_relpaths(evidence_dir: Path, evidence_id: str) -> list[str]:
     """Deterministically collect ALL primary and nonce-named quarantine dirs for `evidence_id` (`B3`)."""
     eid = validate_evidence_id(evidence_id)
+    entries = list_evidence_dir_safe(evidence_dir)
+    if entries is None:
+        return []
     found: list[str] = []
-    if not evidence_dir.exists():
-        return found
-    for name in sorted(os.listdir(evidence_dir)):
+    for name in entries:
         parsed = parse_evidence_dir_entry(name)
         if parsed is None:
             continue
@@ -2062,10 +2073,11 @@ def _assess_db_state_for_candidate(
 def _check_dir_entry_is_real_dir(evidence_dir: Path, dirname: str) -> tuple[bool, str | None]:
     """Verify `evidence/<dirname>` is a real non-symlink directory (`O_NOFOLLOW`)."""
     if os.name == "posix":
+        case_dir_fd: int | None = None
         ev_fd: int | None = None
         sub_fd: int | None = None
         try:
-            ev_fd = os.open(evidence_dir, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC)
+            case_dir_fd, ev_fd, _, _ = open_evidence_dir_anchored_posix(evidence_dir)
             sub_fd = os.open(
                 dirname,
                 os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC,
@@ -2075,13 +2087,15 @@ def _check_dir_entry_is_real_dir(evidence_dir: Path, dirname: str) -> tuple[bool
             if not stat_mod.S_ISDIR(st.st_mode):
                 return (False, f"evidence/{dirname} is not a directory")
             return (True, None)
-        except OSError as exc:
+        except (UnsafeEvidencePathError, OSError) as exc:
             return (False, f"evidence/{dirname} failed non-symlink directory check: {exc}")
         finally:
             if sub_fd is not None:
                 os.close(sub_fd)
             if ev_fd is not None:
                 os.close(ev_fd)
+            if case_dir_fd is not None:
+                os.close(case_dir_fd)
 
     path = evidence_dir / dirname
     try:
@@ -2131,8 +2145,12 @@ def recover_interrupted_acquisitions(
     lock = CaseLifecycleLock(cdir)
     lock.acquire(blocking=blocking_lock)
     try:
+        # Validate `evidence/` via anchored O_NOFOLLOW open BEFORE any temp cleanup or scan!
+        # Raises UnsafeEvidencePathError if `case/evidence` is a symlink (even dangling)
+        # or non-directory; returns None only on genuine ENOENT.
+        pre_entries = list_evidence_dir_safe(ev_dir)
         cleaned_temps: list[str] = []
-        if ev_dir.exists():
+        if pre_entries is not None:
             cleaned_temps = cleanup_stale_marker_temps(ev_dir, lock=lock, fsync_fn=fsync_fn)
 
         # Build disk inventory from Sources 1-6.
@@ -2151,8 +2169,9 @@ def recover_interrupted_acquisitions(
                 }
             return disk_inventory[eid]
 
-        if ev_dir.exists():
-            for name in sorted(os.listdir(ev_dir)):
+        ev_entries = list_evidence_dir_safe(ev_dir)
+        if ev_entries is not None:
+            for name in ev_entries:
                 parsed = parse_evidence_dir_entry(name)
                 if parsed is None:
                     continue
