@@ -111,6 +111,58 @@ ACTION_ACQUIRED_WITH_READ_ERRORS = "EVIDENCE_ACQUIRED_WITH_READ_ERRORS"
 ACTION_INTERRUPTED = "EVIDENCE_ACQUISITION_INTERRUPTED"
 ACTION_FAILED = "EVIDENCE_ACQUISITION_FAILED"
 
+ACTION_VERIFY_PASS = "EVIDENCE_VERIFY_PASS"
+ACTION_VERIFY_PASS_WITH_READ_ERRORS = "EVIDENCE_VERIFY_PASS_WITH_READ_ERRORS"
+ACTION_VERIFY_TAMPER_DETECTED = "EVIDENCE_VERIFY_TAMPER_DETECTED"
+
+POST_VERIFY_CUSTODY_ACTIONS: frozenset[str] = frozenset(
+    {
+        ACTION_VERIFY_PASS,
+        ACTION_VERIFY_PASS_WITH_READ_ERRORS,
+        ACTION_VERIFY_TAMPER_DETECTED,
+    }
+)
+
+VERIFY_AUDIT_SCHEMA_VERSION = "vestara.e01.verify.v1"
+
+ALLOWED_VERIFY_MISMATCH_CATEGORIES: frozenset[str] = frozenset(
+    {
+        "SQLITE_CUSTODY_MISMATCH",
+        "SEGMENT_MISSING_OR_UNSAFE",
+        "SEGMENT_PRE_PARSE_HASH_MISMATCH",
+        "CONTAINER_PARSE_OR_STREAM_MISMATCH",
+        "CONCURRENT_EVIDENCE_MUTATION",
+    }
+)
+
+EXPECTED_VERIFY_MISMATCH_KEYS: frozenset[str] = frozenset(
+    {"category", "subject", "detail"}
+)
+
+EXPECTED_VERIFY_V1_TOP_LEVEL_KEYS: frozenset[str] = frozenset(
+    {
+        "schema_version",
+        "evidence_id",
+        "verified_at",
+        "authenticated_custody",
+        "expected_acquired_stream_sha256",
+        "expected_acquired_stream_blake2b",
+        "expected_readable_extents_sha256",
+        "expected_bad_sector_count",
+        "segment_count",
+        "concurrent_evidence_mutation_detected",
+        "passed",
+        "verification_status",
+        "mismatches",
+    }
+)
+
+_VERIFY_ACTION_TO_STATUS: dict[str, str] = {
+    ACTION_VERIFY_PASS: "VERIFIED_OK",
+    ACTION_VERIFY_PASS_WITH_READ_ERRORS: "VERIFIED_WITH_READ_ERRORS",
+    ACTION_VERIFY_TAMPER_DETECTED: "TAMPER_DETECTED",
+}
+
 DEFAULT_BUSY_TIMEOUT_MS = 5000
 
 _RESERVED_CUSTODY_DETAIL_KEYS: frozenset[str] = frozenset(
@@ -378,6 +430,183 @@ class RecoveryReport:
             if item.evidence_id == evidence_id:
                 return item
         return None
+
+
+def canonicalize_verify_mismatches(
+    mismatches: Sequence[dict[str, str]],
+) -> list[dict[str, str]]:
+    """Validate, deduplicate, and canonically sort `EVIDENCE_VERIFY_TAMPER_DETECTED` mismatches."""
+    seen: set[tuple[str, str, str]] = set()
+    normalized: list[tuple[str, str, str]] = []
+    for idx, item in enumerate(mismatches):
+        if not isinstance(item, dict):
+            raise MarkerFormatError(f"mismatches[{idx}] must be a JSON object")
+        if set(item.keys()) != EXPECTED_VERIFY_MISMATCH_KEYS:
+            raise MarkerFormatError(
+                f"mismatches[{idx}] keys must be exact {sorted(EXPECTED_VERIFY_MISMATCH_KEYS)}"
+            )
+        cat = item["category"]
+        subj = item["subject"]
+        det = item["detail"]
+        if type(cat) is not str or cat not in ALLOWED_VERIFY_MISMATCH_CATEGORIES:
+            raise MarkerFormatError(f"mismatches[{idx}].category invalid: {cat!r}")
+        if type(subj) is not str or not subj.strip():
+            raise MarkerFormatError(f"mismatches[{idx}].subject must be a non-empty string")
+        if type(det) is not str or not det.strip():
+            raise MarkerFormatError(f"mismatches[{idx}].detail must be a non-empty string")
+        key = (cat, subj, det)
+        if key not in seen:
+            seen.add(key)
+            normalized.append(key)
+    normalized.sort()
+    return [
+        {"category": cat, "subject": subj, "detail": det}
+        for cat, subj, det in normalized
+    ]
+
+
+def validate_verify_custody_details(
+    details: Any,
+    *,
+    action: str,
+    expected_evidence_id: str,
+    expected_timestamp: str,
+    expected_acquired_stream_sha256: str,
+    expected_acquired_stream_blake2b: str,
+    expected_readable_extents_sha256: str | None,
+    expected_bad_sector_count: int,
+    expected_segment_count: int,
+) -> dict[str, Any]:
+    """Strictly validate conditional `vestara.e01.verify.v1` custody `details` (closed schema)."""
+    if action not in POST_VERIFY_CUSTODY_ACTIONS:
+        raise MarkerFormatError(f"Unsupported post-verify custody action: {action!r}")
+    if not isinstance(details, dict):
+        raise MarkerFormatError("Post-verify custody details must be a JSON object")
+
+    actual_keys = set(details.keys())
+    if actual_keys != EXPECTED_VERIFY_V1_TOP_LEVEL_KEYS:
+        extra = sorted(actual_keys - EXPECTED_VERIFY_V1_TOP_LEVEL_KEYS)
+        missing = sorted(EXPECTED_VERIFY_V1_TOP_LEVEL_KEYS - actual_keys)
+        raise MarkerFormatError(
+            f"Post-verify details top-level key mismatch: missing={missing}, extra={extra}"
+        )
+
+    if details["schema_version"] != VERIFY_AUDIT_SCHEMA_VERSION:
+        raise MarkerFormatError(
+            f"Unsupported verify schema_version: {details['schema_version']!r}"
+        )
+    if details["evidence_id"] != expected_evidence_id:
+        raise MarkerFormatError(
+            f"verify details.evidence_id ({details['evidence_id']!r}) != {expected_evidence_id!r}"
+        )
+    verified_at = validate_iso_utc(details["verified_at"], field_name="details.verified_at")
+    if verified_at != expected_timestamp:
+        raise MarkerFormatError(
+            f"verify details.verified_at ({verified_at!r}) != custody timestamp ({expected_timestamp!r})"
+        )
+    if details["authenticated_custody"] is not True:
+        raise MarkerFormatError("verify details.authenticated_custody must be strict True")
+
+    if details["expected_acquired_stream_sha256"] != expected_acquired_stream_sha256:
+        raise MarkerFormatError("verify details.expected_acquired_stream_sha256 mismatch")
+    if details["expected_acquired_stream_blake2b"] != expected_acquired_stream_blake2b:
+        raise MarkerFormatError("verify details.expected_acquired_stream_blake2b mismatch")
+    if details["expected_readable_extents_sha256"] != expected_readable_extents_sha256:
+        raise MarkerFormatError("verify details.expected_readable_extents_sha256 mismatch")
+    if not is_strict_int(details["expected_bad_sector_count"]) or (
+        details["expected_bad_sector_count"] != expected_bad_sector_count
+    ):
+        raise MarkerFormatError("verify details.expected_bad_sector_count mismatch")
+    if not is_strict_int(details["segment_count"]) or (
+        details["segment_count"] != expected_segment_count
+    ):
+        raise MarkerFormatError("verify details.segment_count mismatch")
+
+    passed = details["passed"]
+    vstatus = details["verification_status"]
+    mut_detected = details["concurrent_evidence_mutation_detected"]
+    mismatches = details["mismatches"]
+    if type(passed) is not bool:
+        raise MarkerFormatError("verify details.passed must be a strict bool")
+    if type(mut_detected) is not bool:
+        raise MarkerFormatError(
+            "verify details.concurrent_evidence_mutation_detected must be a strict bool"
+        )
+    if type(vstatus) is not str or vstatus != _VERIFY_ACTION_TO_STATUS[action]:
+        raise MarkerFormatError(
+            f"verify details.verification_status ({vstatus!r}) disagrees with action {action!r}"
+        )
+    if not isinstance(mismatches, list):
+        raise MarkerFormatError("verify details.mismatches must be a list")
+
+    if action == ACTION_VERIFY_PASS:
+        if passed is not True:
+            raise MarkerFormatError("EVIDENCE_VERIFY_PASS requires passed=True")
+        if expected_bad_sector_count != 0:
+            raise MarkerFormatError(
+                "EVIDENCE_VERIFY_PASS (VERIFIED_OK) is forbidden when bad_sector_count > 0"
+            )
+        if mut_detected is not False:
+            raise MarkerFormatError(
+                "EVIDENCE_VERIFY_PASS forbids concurrent_evidence_mutation_detected=True"
+            )
+        if len(mismatches) != 0:
+            raise MarkerFormatError("EVIDENCE_VERIFY_PASS requires empty mismatches list")
+    elif action == ACTION_VERIFY_PASS_WITH_READ_ERRORS:
+        if passed is not True:
+            raise MarkerFormatError("EVIDENCE_VERIFY_PASS_WITH_READ_ERRORS requires passed=True")
+        if expected_bad_sector_count <= 0:
+            raise MarkerFormatError(
+                "EVIDENCE_VERIFY_PASS_WITH_READ_ERRORS requires bad_sector_count > 0"
+            )
+        if mut_detected is not False:
+            raise MarkerFormatError(
+                "EVIDENCE_VERIFY_PASS_WITH_READ_ERRORS forbids concurrent_evidence_mutation_detected=True"
+            )
+        if len(mismatches) != 0:
+            raise MarkerFormatError(
+                "EVIDENCE_VERIFY_PASS_WITH_READ_ERRORS requires empty mismatches list"
+            )
+    else:  # ACTION_VERIFY_TAMPER_DETECTED
+        if passed is not False:
+            raise MarkerFormatError("EVIDENCE_VERIFY_TAMPER_DETECTED requires passed=False")
+        if len(mismatches) < 1:
+            raise MarkerFormatError(
+                "EVIDENCE_VERIFY_TAMPER_DETECTED requires at least one structured mismatch"
+            )
+        seen_tuples: list[tuple[str, str, str]] = []
+        has_mut_cat = False
+        for idx, item in enumerate(mismatches):
+            if not isinstance(item, dict):
+                raise MarkerFormatError(f"mismatches[{idx}] must be a JSON object")
+            if set(item.keys()) != EXPECTED_VERIFY_MISMATCH_KEYS:
+                raise MarkerFormatError(
+                    f"mismatches[{idx}] keys must be exact {sorted(EXPECTED_VERIFY_MISMATCH_KEYS)}"
+                )
+            cat = item["category"]
+            subj = item["subject"]
+            det = item["detail"]
+            if type(cat) is not str or cat not in ALLOWED_VERIFY_MISMATCH_CATEGORIES:
+                raise MarkerFormatError(f"mismatches[{idx}].category invalid: {cat!r}")
+            if type(subj) is not str or not subj.strip():
+                raise MarkerFormatError(f"mismatches[{idx}].subject must be a non-empty string")
+            if type(det) is not str or not det.strip():
+                raise MarkerFormatError(f"mismatches[{idx}].detail must be a non-empty string")
+            if cat == "CONCURRENT_EVIDENCE_MUTATION":
+                has_mut_cat = True
+            seen_tuples.append((cat, subj, det))
+        if len(set(seen_tuples)) != len(seen_tuples):
+            raise MarkerFormatError("verify details.mismatches contains duplicate entries")
+        if seen_tuples != sorted(seen_tuples):
+            raise MarkerFormatError(
+                "verify details.mismatches is not in canonical sorted order"
+            )
+        if mut_detected and not has_mut_cat:
+            raise MarkerFormatError(
+                "concurrent_evidence_mutation_detected=True requires a CONCURRENT_EVIDENCE_MUTATION mismatch"
+            )
+
+    return details
 
 
 # ---------------------------------------------------------------------------
@@ -1001,7 +1230,9 @@ def reconcile_commit_state(
         exp_segs = intent_disk["expected_segments"]
         exp_custody = intent_disk["expected_custody_entry"]
 
-        # 5. Exact 33-column evidence_items comparison (B1).
+        # 5. Exact immutable evidence_items comparison (31 immutable columns; verified_at and
+        # verification_status are reconciled in Step 8b against COMMIT_INTENT or the latest
+        # checkpoint-authenticated EVIDENCE_VERIFY_* entry).
         item_cols = set(item_row.keys())
         if not set(ALL_33_EVIDENCE_ITEMS_COLUMNS).issubset(item_cols):
             return ReconciliationResult(
@@ -1012,7 +1243,10 @@ def reconcile_commit_state(
                 commit_intent=intent_disk,
                 indeterminate_marker=indet_disk,
             )
+        _post_verify_mutable_item_cols = frozenset({"verified_at", "verification_status"})
         for col in ALL_33_EVIDENCE_ITEMS_COLUMNS:
+            if col in _post_verify_mutable_item_cols:
+                continue
             actual_val = item_row[col]
             expected_val = exp_ev[col]
             if type(actual_val) is not type(expected_val) or actual_val != expected_val:
@@ -1029,7 +1263,8 @@ def reconcile_commit_state(
                     indeterminate_marker=indet_disk,
                 )
 
-        # 6. Exact 9-column evidence_segments comparison across 1..N (B1/E2).
+        # 6. Exact immutable evidence_segments comparison across 1..N (8 immutable columns;
+        # verification_status is reconciled in Step 8b).
         if len(seg_rows) != len(exp_segs):
             return ReconciliationResult(
                 evidence_id=eid,
@@ -1041,6 +1276,8 @@ def reconcile_commit_state(
             )
         for idx, (db_seg, exp_seg) in enumerate(zip(seg_rows, exp_segs), start=1):
             for col in ALL_9_EVIDENCE_SEGMENTS_COLUMNS:
+                if col == "verification_status":
+                    continue
                 actual_val = db_seg[col]
                 expected_val = exp_seg[col]
                 if type(actual_val) is not type(expected_val) or actual_val != expected_val:
@@ -1200,6 +1437,145 @@ def reconcile_commit_state(
                     commit_intent=intent_disk,
                     indeterminate_marker=indet_disk,
                 )
+
+        # 8b. Reconcile post-verify mutable columns (`verified_at`, `verification_status` on
+        # evidence_items & `verification_status` on evidence_segments) strictly against either
+        # COMMIT_INTENT.json (when zero post-verify entries exist) OR the latest checkpoint-
+        # authenticated EVIDENCE_VERIFY_* custody entry conforming to vestara.e01.verify.v1.
+        post_verify_rows = [
+            r
+            for r in custody_rows
+            if int(r["seq"]) > int(exp_custody["seq"])
+            and str(r["action"]) in POST_VERIFY_CUSTODY_ACTIONS
+        ]
+        if not post_verify_rows:
+            for col in ("verified_at", "verification_status"):
+                actual_val = item_row[col]
+                expected_val = exp_ev[col]
+                if type(actual_val) is not type(expected_val) or actual_val != expected_val:
+                    return ReconciliationResult(
+                        evidence_id=eid,
+                        outcome=CommitOutcome.INDETERMINATE,
+                        reason=(
+                            f"evidence_items.{col} mismatch: db={actual_val!r} "
+                            f"({type(actual_val).__name__}) != intent={expected_val!r} "
+                            f"({type(expected_val).__name__})"
+                        ),
+                        error_code=f"EVIDENCE_FIELD_MISMATCH:{col}",
+                        commit_intent=intent_disk,
+                        indeterminate_marker=indet_disk,
+                    )
+            for idx, (db_seg, exp_seg) in enumerate(zip(seg_rows, exp_segs), start=1):
+                actual_val = db_seg["verification_status"]
+                expected_val = exp_seg["verification_status"]
+                if type(actual_val) is not type(expected_val) or actual_val != expected_val:
+                    return ReconciliationResult(
+                        evidence_id=eid,
+                        outcome=CommitOutcome.INDETERMINATE,
+                        reason=(
+                            f"evidence_segments[{idx}].verification_status mismatch: "
+                            f"db={actual_val!r} != intent={expected_val!r}"
+                        ),
+                        error_code="SEGMENT_FIELD_MISMATCH:verification_status",
+                        commit_intent=intent_disk,
+                        indeterminate_marker=indet_disk,
+                    )
+        else:
+            max_cp_seq = max((cp.up_to_seq for cp in checkpoints), default=0)
+            latest_pv_row = post_verify_rows[-1]
+            if max_cp_seq < int(latest_pv_row["seq"]):
+                return ReconciliationResult(
+                    evidence_id=eid,
+                    outcome=CommitOutcome.INDETERMINATE,
+                    reason=(
+                        f"Post-verify custody entry seq {latest_pv_row['seq']} is not covered "
+                        f"by any trusted checkpoint (max up_to_seq={max_cp_seq})"
+                    ),
+                    error_code="UNCHECKPOINTED_POST_VERIFY_ENTRY",
+                    commit_intent=intent_disk,
+                    indeterminate_marker=indet_disk,
+                )
+            latest_pv_details: dict[str, Any] | None = None
+            for pv_row in post_verify_rows:
+                try:
+                    pv_parsed = parse_strict_json(
+                        str(pv_row["details_json"]),
+                        field_name="custody_journal.details_json",
+                    )
+                    validated_pv = validate_verify_custody_details(
+                        pv_parsed,
+                        action=str(pv_row["action"]),
+                        expected_evidence_id=eid,
+                        expected_timestamp=str(pv_row["timestamp"]),
+                        expected_acquired_stream_sha256=str(exp_ev["acquired_stream_sha256"]),
+                        expected_acquired_stream_blake2b=str(exp_ev["acquired_stream_blake2b"]),
+                        expected_readable_extents_sha256=exp_ev["readable_extents_sha256"],
+                        expected_bad_sector_count=int(exp_ev["bad_sector_count"]),
+                        expected_segment_count=int(exp_ev["segment_count"]),
+                    )
+                except MarkerFormatError as exc:
+                    return ReconciliationResult(
+                        evidence_id=eid,
+                        outcome=CommitOutcome.INDETERMINATE,
+                        reason=(
+                            f"Invalid post-verify custody entry at seq {pv_row['seq']}: {exc}"
+                        ),
+                        error_code="POST_VERIFY_SCHEMA_INVALID",
+                        commit_intent=intent_disk,
+                        indeterminate_marker=indet_disk,
+                    )
+                latest_pv_details = validated_pv
+
+            assert latest_pv_details is not None
+            expected_verified_at = str(latest_pv_row["timestamp"])
+            expected_vstatus = str(latest_pv_details["verification_status"])
+            if (
+                type(item_row["verified_at"]) is not str
+                or item_row["verified_at"] != expected_verified_at
+            ):
+                return ReconciliationResult(
+                    evidence_id=eid,
+                    outcome=CommitOutcome.INDETERMINATE,
+                    reason=(
+                        f"evidence_items.verified_at ({item_row['verified_at']!r}) != "
+                        f"latest signed post-verify entry timestamp ({expected_verified_at!r})"
+                    ),
+                    error_code="EVIDENCE_FIELD_MISMATCH:verified_at",
+                    commit_intent=intent_disk,
+                    indeterminate_marker=indet_disk,
+                )
+            if (
+                type(item_row["verification_status"]) is not str
+                or item_row["verification_status"] != expected_vstatus
+            ):
+                return ReconciliationResult(
+                    evidence_id=eid,
+                    outcome=CommitOutcome.INDETERMINATE,
+                    reason=(
+                        f"evidence_items.verification_status ({item_row['verification_status']!r}) != "
+                        f"latest signed post-verify entry status ({expected_vstatus!r})"
+                    ),
+                    error_code="EVIDENCE_FIELD_MISMATCH:verification_status",
+                    commit_intent=intent_disk,
+                    indeterminate_marker=indet_disk,
+                )
+            for idx, db_seg in enumerate(seg_rows, start=1):
+                if (
+                    type(db_seg["verification_status"]) is not str
+                    or db_seg["verification_status"] != expected_vstatus
+                ):
+                    return ReconciliationResult(
+                        evidence_id=eid,
+                        outcome=CommitOutcome.INDETERMINATE,
+                        reason=(
+                            f"evidence_segments[{idx}].verification_status "
+                            f"({db_seg['verification_status']!r}) != latest signed post-verify "
+                            f"entry status ({expected_vstatus!r})"
+                        ),
+                        error_code="SEGMENT_FIELD_MISMATCH:verification_status",
+                        commit_intent=intent_disk,
+                        indeterminate_marker=indet_disk,
+                    )
 
         # 9. Mandatory on-disk evidence/<id>.e01/ revalidation (B6, Clarification C).
         if verify_on_disk_final_dir:

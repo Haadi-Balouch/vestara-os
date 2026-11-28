@@ -7,6 +7,7 @@ import argparse
 import json
 from pathlib import Path
 import sys
+import tempfile
 
 from vestara import __version__
 from vestara.case.db import CaseWorkspace
@@ -14,7 +15,25 @@ from vestara.common.ed25519 import TrustedKeyStore
 from vestara.correlation.engine import CorrelationEngine
 from vestara.dashboard.server import create_dashboard_server
 from vestara.diagnostics.doctor import run_system_diagnostics
+from vestara.evidence.commit_recovery import (
+    InconsistentRecoveryStateError,
+    RecoveryAction,
+    recover_interrupted_acquisitions,
+)
 from vestara.evidence.custody import CustodyChain
+from vestara.evidence.e01_acquire import (
+    AcquisitionNotCommittedError,
+    DEFAULT_SEGMENT_BYTES,
+    E01AcquisitionConfig,
+    IndeterminateAcquisitionCommitError,
+    acquire_e01_into_case,
+)
+from vestara.evidence.e01_verify import (
+    DEFAULT_SYSTEM_LAUNCHER_PATH,
+    DEFAULT_SYSTEM_SHIM_PATH,
+    E01VerificationReport,
+)
+from vestara.evidence.ewf_hashing import DEFAULT_MAX_ERROR_RANGES
 from vestara.evidence.manifest import export_signed_manifest, verify_signed_manifest
 from vestara.evidence.protection import (
     EvidenceProtectionError,
@@ -79,6 +98,28 @@ def build_parser() -> argparse.ArgumentParser:
         help="Allow migration as DB-only provenance even if custody verification fails",
     )
 
+    c_rec = case_sub.add_parser(
+        "recover",
+        help="Recover interrupted or indeterminate E01 acquisitions in a case workspace",
+    )
+    c_rec.add_argument("case_dir", help="Path to the case directory")
+    c_rec.add_argument("--actor", default="", help="Actor name (defaults to case examiner)")
+    c_rec.add_argument(
+        "--trusted-pubkey",
+        default=None,
+        help="Optional path to a trusted .ed25519.pub file or 64-char hex public key",
+    )
+    c_rec.add_argument(
+        "--verify-segment-digests",
+        action="store_true",
+        help="Re-hash physical segment descriptors during commit reconciliation",
+    )
+    c_rec.add_argument(
+        "--fail-on-inconsistent",
+        action="store_true",
+        help="Fail immediately if any inconsistent recovery state is detected",
+    )
+
     # ---- vestara evidence ---------------------------------------------------
     ev_p = sub.add_parser("evidence", help="Evidence protection, acquisition and verification")
     ev_sub = ev_p.add_subparsers(dest="ev_cmd", required=True)
@@ -124,6 +165,91 @@ def build_parser() -> argparse.ArgumentParser:
         default="/sys",
         help="Sysfs mount point (default: /sys)",
     )
+    ev_acq.add_argument(
+        "--format",
+        choices=("raw", "e01"),
+        default="raw",
+        help="Evidence image format: 'raw' (default) or 'e01'",
+    )
+    ev_acq.add_argument(
+        "--compression",
+        choices=("none", "fast", "best"),
+        default=None,
+        help="[E01 only] Compression level (default: fast)",
+    )
+    ev_acq.add_argument(
+        "--empty-block-compression",
+        action="store_true",
+        help="[E01 only] Enable EWF empty-block compression",
+    )
+    ev_acq.add_argument(
+        "--max-segment-bytes",
+        type=int,
+        default=None,
+        help=f"[E01 only] Maximum E01 segment size in bytes (default: {DEFAULT_SEGMENT_BYTES})",
+    )
+    ev_acq.add_argument(
+        "--error-policy",
+        choices=("abort", "zero-continue"),
+        default=None,
+        help="[E01 only] Read-error policy: 'abort' (default) or 'zero-continue'",
+    )
+    ev_acq.add_argument(
+        "--max-error-ranges",
+        type=int,
+        default=None,
+        help=f"[E01 only] Maximum bad-sector error ranges cap (default: {DEFAULT_MAX_ERROR_RANGES})",
+    )
+    ev_acq.add_argument(
+        "--verify-scratch-dir",
+        default=None,
+        help="[E01 only] Directory for Step 11 isolated verification snapshot scratch",
+    )
+    ev_acq.add_argument(
+        "--shim-path",
+        default=None,
+        help=f"[E01 only] Path to libvestara_ewf_shim.so (default: {DEFAULT_SYSTEM_SHIM_PATH})",
+    )
+    ev_acq.add_argument(
+        "--launcher-path",
+        default=None,
+        help=f"[E01 only] Path to vestara_ewf_sandbox_launcher (default: {DEFAULT_SYSTEM_LAUNCHER_PATH})",
+    )
+    ev_acq.add_argument(
+        "--expected-shim-sha256",
+        default=None,
+        help="[E01 only] Expected 64-hex SHA-256 of libvestara_ewf_shim.so",
+    )
+    ev_acq.add_argument(
+        "--expected-launcher-sha256",
+        default=None,
+        help="[E01 only] Expected 64-hex SHA-256 of vestara_ewf_sandbox_launcher",
+    )
+    ev_acq.add_argument(
+        "--allow-degraded-no-diskseq",
+        action="store_true",
+        help="[E01 only] Allow degraded block identity when kernel lacks BLKGETDISKSEQ",
+    )
+    ev_acq.add_argument(
+        "--allow-volatile-destination",
+        action="store_true",
+        help="[E01 only] Allow volatile filesystems (e.g. tmpfs) as destination/scratch",
+    )
+    ev_acq.add_argument(
+        "--allow-standard-ro-fallback",
+        action="store_true",
+        help="[E01 only] Allow degraded standard block read-only fallback when kernel latch is unavailable",
+    )
+    ev_acq.add_argument(
+        "--confirm-degraded-source-protection",
+        action="store_true",
+        help="[E01 only] Explicit confirmation required alongside --allow-standard-ro-fallback",
+    )
+    ev_acq.add_argument(
+        "--notes",
+        default=None,
+        help="[E01 only] Optional examiner notes embedded in E01 header",
+    )
 
     ev_ver = ev_sub.add_parser(
         "verify",
@@ -134,13 +260,38 @@ def build_parser() -> argparse.ArgumentParser:
     ev_ver.add_argument(
         "--image",
         default=None,
-        help="Optional override path to verify a copy against the recorded hash",
+        help="Optional override path to verify a copy against the recorded hash (raw only)",
     )
     ev_ver.add_argument("--actor", default="", help="Actor name (defaults to case examiner)")
     ev_ver.add_argument(
         "--trusted-pubkey",
         default=None,
         help="Optional path to a trusted .ed25519.pub file or 64-char hex public key",
+    )
+    ev_ver.add_argument(
+        "--verify-scratch-dir",
+        default=None,
+        help="[E01 only] Directory for isolated verification snapshot scratch",
+    )
+    ev_ver.add_argument(
+        "--shim-path",
+        default=None,
+        help=f"[E01 only] Path to libvestara_ewf_shim.so (default: {DEFAULT_SYSTEM_SHIM_PATH})",
+    )
+    ev_ver.add_argument(
+        "--launcher-path",
+        default=None,
+        help=f"[E01 only] Path to vestara_ewf_sandbox_launcher (default: {DEFAULT_SYSTEM_LAUNCHER_PATH})",
+    )
+    ev_ver.add_argument(
+        "--expected-shim-sha256",
+        default=None,
+        help="[E01 only] Expected 64-hex SHA-256 of libvestara_ewf_shim.so",
+    )
+    ev_ver.add_argument(
+        "--expected-launcher-sha256",
+        default=None,
+        help="[E01 only] Expected 64-hex SHA-256 of vestara_ewf_sandbox_launcher",
     )
 
     # ---- vestara custody ----------------------------------------------------
@@ -266,6 +417,41 @@ def _print_json(data: object) -> None:
     print(json.dumps(data, indent=2, sort_keys=True))
 
 
+def _commit_result_to_dict(res: object) -> dict[str, object]:
+    return {
+        "evidence_id": getattr(res, "evidence_id", None),
+        "outcome": getattr(getattr(res, "outcome", None), "value", None),
+        "reason": getattr(res, "reason", None),
+        "commit_intent_relpath": getattr(res, "commit_intent_relpath", None),
+        "indeterminate_marker_relpath": getattr(res, "indeterminate_marker_relpath", None),
+        "quarantined_relpath": getattr(res, "quarantined_relpath", None),
+        "pending_db_marker_relpath": getattr(res, "pending_db_marker_relpath", None),
+        "wal_checkpoint_warning": getattr(res, "wal_checkpoint_warning", None),
+    }
+
+
+def _recovery_report_to_dict(report: object) -> dict[str, object]:
+    items = []
+    for item in getattr(report, "items", ()):
+        items.append(
+            {
+                "evidence_id": item.evidence_id,
+                "outcome": item.outcome.value,
+                "action": item.action.value,
+                "reason": item.reason,
+                "error_code": item.error_code,
+                "error_type": item.error_type,
+                "quarantined_relpaths": list(item.quarantined_relpaths),
+                "segment_digests_verified": item.segment_digests_verified,
+            }
+        )
+    return {
+        "case_dir": getattr(report, "case_dir", ""),
+        "cleaned_temp_markers": list(getattr(report, "cleaned_temp_markers", ())),
+        "items": items,
+    }
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
@@ -312,6 +498,42 @@ def main(argv: list[str] | None = None) -> int:
                 )
                 _print_json(report.to_dict())
                 return 0 if not report.anomalies else 6
+            if args.case_cmd == "recover":
+                ws = CaseWorkspace(args.case_dir)
+                actor = args.actor or ws.load_metadata().examiner
+                kp = ws.load_signing_keypair()
+                try:
+                    if args.trusted_pubkey is not None:
+                        with tempfile.TemporaryDirectory(prefix="vestara_trust_") as tdir:
+                            tstore = TrustedKeyStore(tdir)
+                            tstore.add_key(args.trusted_pubkey, label="cli-trusted-pubkey")
+                            rec_report = recover_interrupted_acquisitions(
+                                ws.root_dir,
+                                actor=actor,
+                                keypair=kp,
+                                trusted_key_store=tstore,
+                                verify_segment_digests=args.verify_segment_digests,
+                                raise_on_inconsistent=args.fail_on_inconsistent,
+                            )
+                    else:
+                        tstore = TrustedKeyStore(ws.private_key_store_dir)
+                        rec_report = recover_interrupted_acquisitions(
+                            ws.root_dir,
+                            actor=actor,
+                            keypair=kp,
+                            trusted_key_store=tstore,
+                            verify_segment_digests=args.verify_segment_digests,
+                            raise_on_inconsistent=args.fail_on_inconsistent,
+                        )
+                except InconsistentRecoveryStateError as exc:
+                    print(f"INDETERMINATE RECOVERY ERROR: {exc}", file=sys.stderr)
+                    return 7
+                _print_json(_recovery_report_to_dict(rec_report))
+                has_indeterminate = any(
+                    item.action == RecoveryAction.PRESERVED_INDETERMINATE
+                    for item in rec_report.items
+                )
+                return 7 if has_indeterminate else 0
 
         if args.command == "evidence":
             if args.ev_cmd == "check-protection":
@@ -327,30 +549,147 @@ def main(argv: list[str] | None = None) -> int:
                 _print_json(status.to_dict())
                 return 0
             if args.ev_cmd == "acquire":
+                e01_only_flags_set = [
+                    flag
+                    for flag, active in (
+                        ("--compression", args.compression is not None),
+                        ("--empty-block-compression", bool(args.empty_block_compression)),
+                        ("--max-segment-bytes", args.max_segment_bytes is not None),
+                        ("--error-policy", args.error_policy is not None),
+                        ("--max-error-ranges", args.max_error_ranges is not None),
+                        ("--verify-scratch-dir", args.verify_scratch_dir is not None),
+                        ("--shim-path", args.shim_path is not None),
+                        ("--launcher-path", args.launcher_path is not None),
+                        ("--expected-shim-sha256", args.expected_shim_sha256 is not None),
+                        ("--expected-launcher-sha256", args.expected_launcher_sha256 is not None),
+                        ("--allow-degraded-no-diskseq", bool(args.allow_degraded_no_diskseq)),
+                        ("--allow-volatile-destination", bool(args.allow_volatile_destination)),
+                        ("--allow-standard-ro-fallback", bool(args.allow_standard_ro_fallback)),
+                        (
+                            "--confirm-degraded-source-protection",
+                            bool(args.confirm_degraded_source_protection),
+                        ),
+                        ("--notes", args.notes is not None),
+                    )
+                    if active
+                ]
+                if args.format == "raw":
+                    if e01_only_flags_set:
+                        print(
+                            "ARGUMENT ERROR: E01-only flags cannot be used with --format raw: "
+                            + ", ".join(e01_only_flags_set),
+                            file=sys.stderr,
+                        )
+                        return 2
+                    ws = CaseWorkspace(args.case_dir)
+                    actor = args.actor or ws.load_metadata().examiner
+                    rec = acquire_into_case(
+                        workspace=ws,
+                        source_path=args.source,
+                        evidence_id=args.evidence_id,
+                        label=args.label,
+                        actor=actor,
+                        require_block_protection=args.require_block_protection,
+                        sysfs_root=Path(args.sysfs_root),
+                    )
+                    _print_json(rec.to_dict())
+                    return 0
+
+                # --format e01
+                if args.allow_standard_ro_fallback and not args.confirm_degraded_source_protection:
+                    print(
+                        "POLICY ERROR: --allow-standard-ro-fallback reduces source write protection "
+                        "to non-latched standard block read-only (DEGRADED_STANDARD_RO_FALLBACK) "
+                        "and requires explicit --confirm-degraded-source-protection.",
+                        file=sys.stderr,
+                    )
+                    return 2
+                if args.confirm_degraded_source_protection and not args.allow_standard_ro_fallback:
+                    print(
+                        "ARGUMENT ERROR: --confirm-degraded-source-protection requires "
+                        "--allow-standard-ro-fallback.",
+                        file=sys.stderr,
+                    )
+                    return 2
+
                 ws = CaseWorkspace(args.case_dir)
                 actor = args.actor or ws.load_metadata().examiner
-                rec = acquire_into_case(
-                    workspace=ws,
-                    source_path=args.source,
-                    evidence_id=args.evidence_id,
-                    label=args.label,
-                    actor=actor,
-                    require_block_protection=args.require_block_protection,
-                    sysfs_root=Path(args.sysfs_root),
-                )
-                _print_json(rec.to_dict())
+                try:
+                    cfg = E01AcquisitionConfig(
+                        evidence_id=args.evidence_id,
+                        label=args.label,
+                        actor=actor,
+                        compression_level=args.compression or "fast",
+                        empty_block_compression=bool(args.empty_block_compression),
+                        max_segment_bytes=(
+                            args.max_segment_bytes
+                            if args.max_segment_bytes is not None
+                            else DEFAULT_SEGMENT_BYTES
+                        ),
+                        error_policy=args.error_policy or "abort",
+                        max_error_ranges=(
+                            args.max_error_ranges
+                            if args.max_error_ranges is not None
+                            else DEFAULT_MAX_ERROR_RANGES
+                        ),
+                        require_block_protection=bool(args.require_block_protection),
+                        sysfs_root=Path(args.sysfs_root),
+                        verify_scratch_dir=(
+                            Path(args.verify_scratch_dir)
+                            if args.verify_scratch_dir is not None
+                            else None
+                        ),
+                        shim_path=args.shim_path or DEFAULT_SYSTEM_SHIM_PATH,
+                        launcher_path=args.launcher_path or DEFAULT_SYSTEM_LAUNCHER_PATH,
+                        expected_shim_sha256=args.expected_shim_sha256,
+                        expected_launcher_sha256=args.expected_launcher_sha256,
+                        allow_degraded_no_diskseq=bool(args.allow_degraded_no_diskseq),
+                        allow_volatile_destination=bool(args.allow_volatile_destination),
+                        allow_standard_ro_fallback=bool(args.allow_standard_ro_fallback),
+                        notes=args.notes or "",
+                    )
+                except ValueError as exc:
+                    print(f"ARGUMENT ERROR: {exc}", file=sys.stderr)
+                    return 2
+
+                try:
+                    res = acquire_e01_into_case(ws, args.source, cfg)
+                except IndeterminateAcquisitionCommitError as exc:
+                    _print_json(_commit_result_to_dict(exc.commit_result))
+                    print(f"INDETERMINATE COMMIT: {exc}", file=sys.stderr)
+                    return 7
+                except AcquisitionNotCommittedError as exc:
+                    _print_json(_commit_result_to_dict(exc.commit_result))
+                    print(f"ACQUISITION NOT COMMITTED: {exc}", file=sys.stderr)
+                    return 1
+                except ValueError as exc:
+                    print(f"ARGUMENT ERROR: {exc}", file=sys.stderr)
+                    return 2
+
+                _print_json(res.to_dict())
                 return 0
             if args.ev_cmd == "verify":
                 ws = CaseWorkspace(args.case_dir)
                 actor = args.actor or ws.load_metadata().examiner
-                report = verify_evidence_image(
-                    workspace=ws,
-                    evidence_id=args.evidence_id,
-                    actor=actor,
-                    image_path_override=args.image,
-                    trusted_pubkey=args.trusted_pubkey,
-                )
+                try:
+                    report = verify_evidence_image(
+                        workspace=ws,
+                        evidence_id=args.evidence_id,
+                        actor=actor,
+                        image_path_override=args.image,
+                        trusted_pubkey=args.trusted_pubkey,
+                        launcher_path=args.launcher_path,
+                        shim_path=args.shim_path,
+                        expected_launcher_sha256=args.expected_launcher_sha256,
+                        expected_shim_sha256=args.expected_shim_sha256,
+                        verify_scratch_dir=args.verify_scratch_dir,
+                    )
+                except ValueError as exc:
+                    print(f"ARGUMENT ERROR: {exc}", file=sys.stderr)
+                    return 2
                 _print_json(report.to_dict())
+                if isinstance(report, E01VerificationReport):
+                    return report.exit_code
                 return 0 if report.passed else 3
 
         if args.command == "custody":

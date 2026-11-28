@@ -383,8 +383,19 @@ def verify_evidence_image(
     image_path_override: Path | str | None = None,
     trusted_pubkey: str | Path | None = None,
     trust_store: TrustedKeyStore | None = None,
-) -> EvidenceVerificationReport:
+    *,
+    launcher_path: str | os.PathLike[str] | None = None,
+    shim_path: str | os.PathLike[str] | None = None,
+    expected_launcher_sha256: str | None = None,
+    expected_shim_sha256: str | None = None,
+    verify_scratch_dir: str | os.PathLike[str] | None = None,
+    _allow_unprivileged_userns_test_mode: bool = False,
+    _python_src_override: str | os.PathLike[str] | None = None,
+) -> Any:
     """Re-hash an evidence image (or a candidate copy), compare against case DB, and log in custody.
+
+    Automatically dispatches segmented E01 evidence (`image_format == 'e01'`) to the Phase 4c
+    Stages 0–5 isolated verification orchestrator (`verify_e01_evidence()`).
 
     For workspace-managed raw evidence (`image_path_override is None`), opens the file using
     descriptor-relative, symlink-safe traversal rooted at `workspace.evidence_dir` and
@@ -393,7 +404,66 @@ def verify_evidence_image(
     original historical hashes and `evidence_segments.provenance_source` (never promoting
     `MIGRATED_RAW_DB_ONLY_UNVERIFIED` to authenticated custody provenance).
     """
-    rec = workspace.get_evidence(evidence_id)
+    try:
+        rec = workspace.get_evidence(evidence_id)
+    except KeyError:
+        from vestara.evidence.durability import list_evidence_dir_safe, parse_evidence_dir_entry
+        from vestara.evidence.e01_verify import (
+            DEFAULT_SYSTEM_LAUNCHER_PATH,
+            DEFAULT_SYSTEM_SHIM_PATH,
+            verify_e01_evidence,
+        )
+
+        entries = list_evidence_dir_safe(workspace.evidence_dir) or []
+        has_e01_artifact = any(
+            (parsed := parse_evidence_dir_entry(name)) is not None and parsed[1] == evidence_id
+            for name in entries
+        )
+        if has_e01_artifact:
+            if image_path_override is not None:
+                raise ValueError(
+                    "image_path_override is not supported for segmented E01 evidence"
+                )
+            return verify_e01_evidence(
+                workspace=workspace,
+                evidence_id=evidence_id,
+                actor=actor,
+                trusted_pubkey=trusted_pubkey,
+                trust_store=trust_store,
+                launcher_path=launcher_path or DEFAULT_SYSTEM_LAUNCHER_PATH,
+                shim_path=shim_path or DEFAULT_SYSTEM_SHIM_PATH,
+                expected_launcher_sha256=expected_launcher_sha256,
+                expected_shim_sha256=expected_shim_sha256,
+                verify_scratch_dir=verify_scratch_dir,
+                _allow_unprivileged_userns_test_mode=_allow_unprivileged_userns_test_mode,
+                _python_src_override=_python_src_override,
+            )
+        raise
+
+    if rec.image_format == "e01":
+        if image_path_override is not None:
+            raise ValueError("image_path_override is not supported for segmented E01 evidence")
+        from vestara.evidence.e01_verify import (
+            DEFAULT_SYSTEM_LAUNCHER_PATH,
+            DEFAULT_SYSTEM_SHIM_PATH,
+            verify_e01_evidence,
+        )
+
+        return verify_e01_evidence(
+            workspace=workspace,
+            evidence_id=evidence_id,
+            actor=actor,
+            trusted_pubkey=trusted_pubkey,
+            trust_store=trust_store,
+            launcher_path=launcher_path or DEFAULT_SYSTEM_LAUNCHER_PATH,
+            shim_path=shim_path or DEFAULT_SYSTEM_SHIM_PATH,
+            expected_launcher_sha256=expected_launcher_sha256,
+            expected_shim_sha256=expected_shim_sha256,
+            verify_scratch_dir=verify_scratch_dir,
+            _allow_unprivileged_userns_test_mode=_allow_unprivileged_userns_test_mode,
+            _python_src_override=_python_src_override,
+        )
+
     if rec.verification_status in ("INCOMPLETE_FAILED", STATUS_MISSING_ON_DISK) and image_path_override is None:
         raise ValueError(
             f"Refusing to verify evidence {evidence_id!r}: status is {rec.verification_status}"
