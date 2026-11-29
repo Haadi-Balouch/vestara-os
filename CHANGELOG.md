@@ -4,6 +4,32 @@ All notable changes to **VESTARA OS** are documented in this file.
 
 ---
 
+## [0.2.0] — 2026-11-29 (E01 Acquisition, Mode 1 Isolated Verification & Debian Packaging Release)
+
+- **Debian Package (`vestara-tools_0.2.0-1_amd64.deb`):** SHA-256 `43487c6fd82a095d59805db9a583a2d5f1874bbf7b15491ea0cf6eefc982b0d5` (offline reproducible build across consecutive clean builds, Stages 1–4 ELF & archive gates)
+- **Live ISO (`vestara-os-0.2.0-custom-amd64.iso`):** SHA-256 `bc4ff6c5afde55901df5caf7ec70f870c3f9ba050b8d08c19ae88594b68871b2` (clean `lb clean --purge` build with `vestara-tools 0.2.0-1` + `6.12.117-vestara`, compiler-free chroot, verified booted on VirtualBox)
+- **Proof Bundle:** [`proof/v0.2.0/`](proof/v0.2.0/README.md) (collected after booted Live ISO verification; [`proof/v0.1/`](proof/v0.1/README.md) and [`proof/v0.1.1/`](proof/v0.1.1/README.md) remain unchanged)
+
+### Added & Hardened (Phases 2–5)
+- **Phase 2 — Schema v3 & Atomic Migration (`vestara/case/db.py`, `vestara/case/migration.py`):**
+  - Expanded SQLite case schema to Schema v3 (33-column `evidence_items`, 9-column `evidence_segments`, E01 metadata, bad-sector ranges, readable-extents digests) with single-transaction idempotent `vestara case migrate` from Schema v1/v2.
+- **Phase 3b — Source Safety & Calibrated Capacity Planner (`source_safety.py`, `capacity.py`):**
+  - Enforced 4-gate source safety (`BLKGETDISKSEQ` block identity, recursive holder/mount/swap rejection, source-destination collision checks) and calibrated 6-term `ext4` E01 capacity planning with volatile destination refusal (`UnsupportedDestinationError`).
+- **Phase 3c — Crash-Durable Commit & 16-Row Recovery (`durability.py`, `commit_recovery.py`):**
+  - Implemented `CaseLifecycleLock`, anchored `O_NOFOLLOW` directory operations, Barrier 5 single-transaction SQLite commit with permanent `COMMIT_INTENT.json`, and 7-source idempotent recovery (`vestara case recover`).
+- **Phase 4a — Hardened C11 `libewf` Shim & Pass-1 Hashing (`_native/_ewf_shim.c`, `build_shim.py`, `ewf_shim.py`, `ewf_hashing.py`):**
+  - Compiled `libvestara_ewf_shim.so` with strict ELF hardening (`DT_NEEDED == {libewf.so.2, libc.so.6}`, 7 exported symbols, Full RELRO, NX, mode `0555`), single-pass 4-way hashing, and `VESTARA-READABLE-EXTENTS-V1`.
+- **Phase 4b — Mode 1 Isolated E01 Verification (`_native/_ewf_sandbox_launcher.c`, `ewf_seccomp.py`, `ewf_verify_worker.py`, `ewf_verify_snapshot.py`):**
+  - Compiled `vestara_ewf_sandbox_launcher` (`PIE`, `DT_NEEDED == {libc.so.6}`, Full RELRO, NX, mode `0555`) enforcing 5 Linux namespaces, `open_tree(OPEN_TREE_CLONE)` + `move_mount()` + `pivot_root`, unprivileged `65534:65534` drop, zero capabilities, `PR_SET_NO_NEW_PRIVS=1`, W^X (`r-xp`), and `seccomp-bpf` `TSYNC`.
+- **Phase 4c — End-to-End E01 Orchestration & CLI (`e01_acquire.py`, `e01_verify.py`, `cli/main.py`):**
+  - Integrated 13-step E01 acquisition (`vestara evidence acquire --format e01`), Stages 0–5 post-acquisition verification (`vestara evidence verify`) with unconditional Stage 2b immutable SQLite baseline validation, and WAL writer-reservation three-valued audit persistence (`CONFIRMED_COMMITTED`, `CONFIRMED_ROLLED_BACK`, `INDETERMINATE_AUDIT_COMMIT`).
+- **Phase 5 — Debian Packaging, Live ISO Integration, Read-Only Diagnostics & Operations Docs (`packaging/`, `live-build/`, `doctor.py`, `docs/e01-operations-guide.md`):**
+  - Packaged `vestara-tools_0.2.0-1_amd64.deb` with isolated `/usr/share/vestara/python/vestara/`, deterministic `/usr/bin/vestara` (`-I` + containment check) and `vestara.pth` import precedence, 7-stage native artifact lifecycle with post-strip `/usr/share/vestara/native-artifacts.json`, and minimal audited runtime `Depends`.
+  - Updated `live-build/scripts/build-iso.sh` to clean `lb clean --purge` builds installing `vestara-tools` via `packages.chroot/`, enforcing 7 post-chroot security gates, and excluding build-only compilers (`libewf-dev`, `gcc`, `libc6-dev`, `make`) and unused Python packages (`python3-rich`, `python3-jinja2`) from the Live ISO.
+  - Extended `vestara doctor` strictly read-only to report native artifact integrity, isolated Python tree posture, `ewfverify`/`ewfmount`/`fusermount`/`fusermount3`/`dmsetup` paths, and non-destructive legacy path warnings.
+
+---
+
 ## [0.1.1] — 2026-11-17 (Security & Stabilization Release)
 
 - **Bootable Hybrid Live ISO (`vestara-os-0.1.1-custom-amd64.iso`):** SHA-256 `3bb67b2b99ac4f687eee060c17724ad6f01bb64c99b61da749243d3499ec54a5`

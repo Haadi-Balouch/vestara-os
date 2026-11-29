@@ -2,15 +2,15 @@
 
 Everything in VESTARA is built inside one **Debian 13 "trixie" VirtualBox VM**
 called `vestara-build`. Windows is only used for editing and for running the
-pure-Python unit tests. The reasons are recorded in
+cross-platform pure-Python unit tests. The reasons are recorded in
 [ADR 0001](adr/0001-debian-13-trixie.md) and [ADR 0003](adr/0003-monorepo-and-git-sync.md).
 
 ```mermaid
 flowchart LR
     W["Windows workspace<br/>D:\CODING\Operating Systems\Vestara OS"] -- git push --> G["Private GitHub repo"]
     G -- git pull --> B["vestara-build VM<br/>Debian 13, ~/vestara on ext4"]
-    B -- "kernel .debs + ISO" --> T["vestara-test VM<br/>boots the ISO"]
-    B -- "proof/ logs (git push or scp)" --> G
+    B -- "kernel .debs + vestara-tools .deb + ISO" --> T["vestara-test VM<br/>boots the ISO"]
+    B -- "text-only proof/ logs" --> G
 ```
 
 ## Reference host
@@ -54,8 +54,7 @@ powershell -ExecutionPolicy Bypass -File tools\windows\create-build-vm.ps1 -IsoP
 [`create-build-vm.ps1`](../tools/windows/create-build-vm.ps1) creates
 `D:\VMs\vestara-build` with 8 GB RAM, 4 vCPUs, BIOS firmware, an 80 GB
 dynamically allocated disk with TRIM enabled, and SSH forwarded to
-`127.0.0.1:2222`. It stops at the first VBoxManage error. If it fails, paste
-the full output.
+`127.0.0.1:2222`. It stops at the first VBoxManage error.
 
 ## 3. Install Debian
 
@@ -73,10 +72,6 @@ Choose **Install** (the text installer is fine), then:
 | Software selection | **untick** "Debian desktop environment" and "GNOME"; **tick only** "SSH server" and "standard system utilities" |
 | GRUB | install to the primary drive (`/dev/sda`) |
 
-After the reboot, the VM can run headless. Close the window, choose "Continue
-running in the background", or start it later with
-`& 'C:\Program Files\Oracle\VirtualBox\VBoxManage.exe' startvm vestara-build --type headless`.
-
 ## 4. Connect over SSH and install git
 
 From Windows:
@@ -93,53 +88,44 @@ git config --global user.name  "Abdul Haadi"
 git config --global user.email "haadi.baloch.2004@gmail.com"
 ```
 
-## 5. Connect the VM to the private GitHub repo
-
-**One time, on GitHub:** create a new **private** repository, e.g.
-`vestara-os`, with **no** README, licence or .gitignore (the repo already
-has them).
-
-**One time, on Windows**, in the workspace folder:
-
-```powershell
-git remote add origin https://github.com/<your-user>/vestara-os.git
-git push -u origin main
-```
-
-(Git for Windows opens a browser window to sign in the first time.)
-
-**In the VM**, create a key that only this VM uses:
-
-```bash
-ssh-keygen -t ed25519 -C "vestara-build" -f ~/.ssh/id_ed25519 -N ""
-cat ~/.ssh/id_ed25519.pub
-```
-
-On GitHub, open the repository → **Settings → Deploy keys → Add deploy key**,
-paste the public key and tick **Allow write access**, so the VM can push
-`proof/` logs. Then:
-
-```bash
-git clone git@github.com:<your-user>/<repo-name>.git ~/vestara
-cd ~/vestara
-```
+## 5. Clone the repository on native ext4
 
 Never build from a VirtualBox shared folder. Always build in `~/vestara`.
 
-## 6. Bootstrap the build tools
+## 6. Bootstrap the build tools (`v0.2.0`)
 
 ```bash
 cd ~/vestara
 bash tools/vm-bootstrap.sh
 ```
 
-[`vm-bootstrap.sh`](../tools/vm-bootstrap.sh) checks that this is Debian 13
-amd64, enables `deb-src` (needed for `apt-get source linux`), upgrades the
-system, installs the build, Python and forensic packages, and enables
-`fstrim.timer` so the VDI file can shrink. It can be re-run safely and ends
-with a **summary block: paste it back** so the exact versions get recorded.
+[`vm-bootstrap.sh`](../tools/vm-bootstrap.sh) checks Debian 13 amd64, enables
+`deb-src`, upgrades the system, installs kernel-build, live-build, Debian-packaged
+Python (`python3-cryptography`, `python3-yaml`), native E01 build dependencies
+(`libewf-dev`, `binutils`, `build-essential`, `debhelper`, `dpkg-dev`), and
+forensic integration tools (`ewf-tools`, `fuse3`, `dmsetup`, `sleuthkit`), and
+enables `fstrim.timer`.
 
-## 7. Snapshot
+## 7. Standard `v0.2.0` Build & Verification Targets
+
+Inside `~/vestara` on `vestara-build`:
+
+```bash
+make test                   # Full unprivileged Python unit suite (real python3-cryptography)
+sudo make test-privileged   # Privileged Mode 1 E01 acquisition & isolated verification suite
+make deb                    # Build & Stage-4-verify out/vestara-tools_0.2.0-1_amd64.deb offline
+make kernel                 # Build kernel/out/linux-image-6.12.117-vestara_*.deb (if needed)
+sudo make kernel-test       # Run 28/28 kernel Evidence Device Protection bypass checks on build VM
+make iso                    # Clean lb clean --purge build of out/vestara-os-0.2.0-custom-amd64.iso
+make proof                  # Collect text-only proof bundle into proof/v0.2.0/ (post ISO verification)
+```
+
+> [!NOTE]
+> `libewf-dev`, `gcc`, `libc6-dev`, and `make` are installed on the **build VM**
+> (`vestara-build`) for compiling `vestara-tools` and running `sudo make kernel-test`,
+> and are **strictly excluded** from the bootable VESTARA OS v0.2.0 Live ISO.
+
+## 8. Snapshot
 
 Shut the VM down (`sudo poweroff`), then on Windows:
 
@@ -147,17 +133,16 @@ Shut the VM down (`sudo poweroff`), then on Windows:
 & 'C:\Program Files\Oracle\VirtualBox\VBoxManage.exe' snapshot vestara-build take clean-base --description "Debian 13 + VESTARA build tools"
 ```
 
-If a build ever leaves the VM in a bad state, restore `clean-base`.
-
 ## Recorded versions
 
-Verified from `tools/vm-bootstrap.sh` inside `vestara-build` on 2026-11-15:
+Verified inside `vestara-build` (Debian 13 "trixie" amd64):
 
 | Item | Version |
 |---|---|
 | Debian | `13.7` (trixie, amd64) |
-| Running kernel (build VM) | `6.12.117+deb13-amd64` (`6.12.117-1`) |
+| Custom kernel | `6.12.117-vestara` (from Debian `linux` `6.12.117-1`, [`kernel/VERSION`](../kernel/VERSION)) |
 | live-build | `1:20250505+deb13u1` |
 | gcc | `14.2.0` |
 | Python | `3.13.5` |
-| Debian `linux` source pinned for VESTARA | `6.12.117-1` (recorded in [`kernel/VERSION`](../kernel/VERSION)) |
+| `python3-cryptography` | `43.0.0` |
+| `fuse3` | `3.17.2-3` |

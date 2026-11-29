@@ -1,0 +1,11 @@
+vestara-tools (0.2.0-1) trixie; urgency=medium
+
+  * Initial Debian packaging of VESTARA OS v0.2.0 DFIR toolkit.
+  * Package hardened native libvestara_ewf_shim.so and
+    vestara_ewf_sandbox_launcher (0555, root:root) under /usr/lib/vestara/.
+  * Isolate Python package tree under /usr/share/vestara/python/vestara/ with
+    deterministic import precedence via /usr/bin/vestara (-I) and vestara.pth.
+  * Record post-strip native artifact metadata in
+    /usr/share/vestara/native-artifacts.json.
+
+ -- Abdul Haadi <haadi.baloch.2004@gmail.com>  Sat, 28 Nov 2026 08:00:00 +0000

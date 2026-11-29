@@ -552,6 +552,221 @@ def parse_proc_maps(maps_text: str) -> tuple[MappedFileEntry, ...]:
     return tuple(entries)
 
 
+_AT_EMPTY_PATH = 0x1000
+_STATX_INO = 0x00000100
+_STATX_BASIC_STATS = 0x000007FF
+_STATX_MNT_ID = 0x00001000
+_MOUNTINFO_UINT_RE = re.compile(r"^[0-9]+$")
+_MOUNTINFO_DEV_RE = re.compile(r"^([0-9]+):([0-9]+)$")
+
+
+class _StatxTimestamp(ctypes.Structure):
+    _fields_ = [
+        ("tv_sec", ctypes.c_int64),
+        ("tv_nsec", ctypes.c_uint32),
+        ("__reserved", ctypes.c_int32),
+    ]
+
+
+class _Statx(ctypes.Structure):
+    _fields_ = [
+        ("stx_mask", ctypes.c_uint32),
+        ("stx_blksize", ctypes.c_uint32),
+        ("stx_attributes", ctypes.c_uint64),
+        ("stx_nlink", ctypes.c_uint32),
+        ("stx_uid", ctypes.c_uint32),
+        ("stx_gid", ctypes.c_uint32),
+        ("stx_mode", ctypes.c_uint16),
+        ("__spare0", ctypes.c_uint16),
+        ("stx_ino", ctypes.c_uint64),
+        ("stx_size", ctypes.c_uint64),
+        ("stx_blocks", ctypes.c_uint64),
+        ("stx_attributes_mask", ctypes.c_uint64),
+        ("stx_atime", _StatxTimestamp),
+        ("stx_btime", _StatxTimestamp),
+        ("stx_ctime", _StatxTimestamp),
+        ("stx_mtime", _StatxTimestamp),
+        ("stx_rdev_major", ctypes.c_uint32),
+        ("stx_rdev_minor", ctypes.c_uint32),
+        ("stx_dev_major", ctypes.c_uint32),
+        ("stx_dev_minor", ctypes.c_uint32),
+        ("stx_mnt_id", ctypes.c_uint64),
+        ("stx_dio_mem_align", ctypes.c_uint32),
+        ("stx_dio_offset_align", ctypes.c_uint32),
+        ("stx_subvol", ctypes.c_uint64),
+        ("stx_atomic_write_unit_min", ctypes.c_uint32),
+        ("stx_atomic_write_unit_max", ctypes.c_uint32),
+        ("stx_atomic_write_unit_max_opt", ctypes.c_uint32),
+        ("__spare2", ctypes.c_uint32),
+        ("__spare3", ctypes.c_uint64 * 9),
+    ]
+
+
+assert ctypes.sizeof(_Statx) == 256, f"Unexpected struct statx size: {ctypes.sizeof(_Statx)}"
+
+_LIBC_STATX: Any = None
+
+
+def _get_libc_statx() -> Any:
+    """Bind `libc.statx` once on Linux (safe to call before seccomp installation)."""
+    global _LIBC_STATX
+    if _LIBC_STATX is None:
+        if sys.platform != "linux":
+            raise OSError(errno.ENOSYS, "statx(STATX_MNT_ID) is only available on Linux")
+        libc = ctypes.CDLL("libc.so.6", use_errno=True)
+        libc.statx.argtypes = [
+            ctypes.c_int,
+            ctypes.c_char_p,
+            ctypes.c_int,
+            ctypes.c_uint,
+            ctypes.POINTER(_Statx),
+        ]
+        libc.statx.restype = ctypes.c_int
+        _LIBC_STATX = libc.statx
+    return _LIBC_STATX
+
+
+def _query_fd_statx_identity(fd: int) -> tuple[int, int, int, int]:
+    """Query `(mnt_id, dev_major, dev_minor, st_ino)` for open `fd` via Linux `statx`."""
+    statx_fn = _get_libc_statx()
+    stx = _Statx()
+    rc = statx_fn(
+        int(fd),
+        b"",
+        _AT_EMPTY_PATH,
+        _STATX_BASIC_STATS | _STATX_MNT_ID,
+        ctypes.byref(stx),
+    )
+    if rc != 0:
+        err = ctypes.get_errno()
+        raise OSError(err, f"statx(STATX_MNT_ID) failed on fd {fd}: {os.strerror(err)}")
+    if (stx.stx_mask & _STATX_MNT_ID) == 0 or (stx.stx_mask & _STATX_INO) == 0:
+        raise OSError(
+            errno.EOPNOTSUPP,
+            f"statx did not populate STATX_MNT_ID and STATX_INO (mask={stx.stx_mask:#x})",
+        )
+    mnt_id = int(stx.stx_mnt_id)
+    if mnt_id <= 0:
+        raise OSError(errno.EINVAL, f"Invalid statx stx_mnt_id: {mnt_id}")
+    return (mnt_id, int(stx.stx_dev_major), int(stx.stx_dev_minor), int(stx.stx_ino))
+
+
+def _resolve_overlay_superblock_dev_from_mountinfo(
+    mountinfo_text: str,
+    mount_id: int,
+) -> tuple[int, int] | None:
+    """Fail-closed lookup of OverlayFS superblock `(0, minor)` for `mount_id` in `mountinfo`.
+
+    Rejects (returns `None`) on any malformed line, missing/ambiguous `-` separator,
+    duplicate mount ID anywhere in `mountinfo`, invalid device numbers, missing entry,
+    non-`overlay` filesystem type, or non-zero major device number.
+    """
+    if type(mount_id) is not int or mount_id <= 0:
+        return None
+    if not isinstance(mountinfo_text, str) or not mountinfo_text:
+        return None
+
+    seen_mount_ids: set[int] = set()
+    matched: tuple[int, int, str] | None = None
+    for raw_line in mountinfo_text.splitlines():
+        if not raw_line:
+            continue
+        fields = raw_line.split(" ")
+        if fields.count("-") != 1:
+            return None
+        sep_idx = fields.index("-")
+        if sep_idx < 6 or len(fields) < sep_idx + 4:
+            return None
+        if not _MOUNTINFO_UINT_RE.fullmatch(fields[0]) or not _MOUNTINFO_UINT_RE.fullmatch(fields[1]):
+            return None
+        m_dev = _MOUNTINFO_DEV_RE.fullmatch(fields[2])
+        if m_dev is None:
+            return None
+        row_mnt_id = int(fields[0])
+        if row_mnt_id <= 0 or row_mnt_id in seen_mount_ids:
+            return None
+        seen_mount_ids.add(row_mnt_id)
+
+        dev_major = int(m_dev.group(1))
+        dev_minor = int(m_dev.group(2))
+        if dev_major > UINT32_MAX or dev_minor > UINT32_MAX:
+            return None
+
+        fstype = fields[sep_idx + 1]
+        if not fstype:
+            return None
+        if row_mnt_id == mount_id:
+            matched = (dev_major, dev_minor, fstype)
+
+    if matched is None:
+        return None
+    dev_major, dev_minor, fstype = matched
+    if fstype != "overlay" or dev_major != 0:
+        return None
+    return (dev_major, dev_minor)
+
+
+def _fd_expected_proc_maps_identity(
+    fd: int,
+    st: os.stat_result,
+    *,
+    _query_statx_fn: Callable[[int], tuple[int, int, int, int]] | None = None,
+    _mountinfo_text: str | None = None,
+    _dev_major_minor_fn: Callable[[int], tuple[int, int]] | None = None,
+) -> tuple[int, int, int]:
+    """Return the `(dev_major, dev_minor, st_ino)` identity expected in `/proc/self/maps`.
+
+    On non-OverlayFS filesystems, returns `(major(st.st_dev), minor(st.st_dev), st.st_ino)`
+    unchanged. On Linux non-samefs OverlayFS lower layers (e.g., Live ISO SquashFS + tmpfs),
+    `fstat(fd)` reports a lower-layer anonymous pseudo-device `(0, pseudo_minor)` whereas
+    `/proc/self/maps` prints the OverlayFS superblock device `(0, overlay_minor)` with the
+    same `st_ino`. Remaps ONLY when `fstat` major is `0`, `statx(AT_EMPTY_PATH, STATX_MNT_ID)`
+    matches `(dev_major, dev_minor, st_ino)` of `fstat`, and `/proc/self/mountinfo` uniquely
+    maps `stx_mnt_id` to an `overlay` mount with major `0`; otherwise fails closed to `fstat`.
+    """
+    dev_mm_fn = (
+        _dev_major_minor_fn
+        if _dev_major_minor_fn is not None
+        else (lambda d: (os.major(d), os.minor(d)))
+    )
+    fstat_major, fstat_minor = dev_mm_fn(st.st_dev)
+    fstat_ino = int(st.st_ino)
+    fstat_id = (int(fstat_major), int(fstat_minor), fstat_ino)
+    if fstat_id[0] != 0:
+        return fstat_id
+
+    query_fn = _query_statx_fn if _query_statx_fn is not None else _query_fd_statx_identity
+    try:
+        mnt_id, stx_major, stx_minor, stx_ino = query_fn(fd)
+    except OSError:
+        return fstat_id
+
+    if (
+        type(mnt_id) is not int
+        or mnt_id <= 0
+        or type(stx_major) is not int
+        or type(stx_minor) is not int
+        or type(stx_ino) is not int
+    ):
+        return fstat_id
+    if (stx_major, stx_minor, stx_ino) != fstat_id:
+        return fstat_id
+
+    if _mountinfo_text is None:
+        try:
+            with open("/proc/self/mountinfo", "r", encoding="utf-8", errors="strict") as fh:
+                mountinfo_text = fh.read()
+        except (OSError, UnicodeDecodeError):
+            return fstat_id
+    else:
+        mountinfo_text = _mountinfo_text
+
+    overlay_dev = _resolve_overlay_superblock_dev_from_mountinfo(mountinfo_text, mnt_id)
+    if overlay_dev is None:
+        return fstat_id
+    return (overlay_dev[0], overlay_dev[1], fstat_ino)
+
+
 def _read_proc_self_maps() -> str:
     try:
         with open("/proc/self/maps", "r", encoding="utf-8", errors="replace") as fh:
@@ -583,7 +798,7 @@ def _inspect_mapped_elf_dynamic_info(entry: MappedFileEntry) -> Elf64DynamicInfo
         st = os.fstat(fd)
         if not stat_mod.S_ISREG(st.st_mode):
             raise EwfIsolationError(f"Mapped binary path is not a regular file: {path!r}")
-        actual_id = (os.major(st.st_dev), os.minor(st.st_dev), st.st_ino)
+        actual_id = _fd_expected_proc_maps_identity(fd, st)
         if actual_id != entry.identity:
             raise EwfIsolationError(
                 f"Mapped binary identity mismatch during ELF inspection: "
@@ -1396,8 +1611,13 @@ def load_ewf_shim(
                     f"Shim SHA-256 mismatch: expected={expected_sha256}, actual={actual_sha256}"
                 )
 
+        if sys.platform == "linux":
+            try:
+                _get_libc_statx()
+            except OSError:
+                pass
         inode_key = (so_st.st_dev, so_st.st_ino)
-        shim_maps_id = (os.major(so_st.st_dev), os.minor(so_st.st_dev), so_st.st_ino)
+        shim_maps_id = _fd_expected_proc_maps_identity(so_fd, so_st)
         with _STATE_LOCK:
             if _EWF_ROLE_INITIALIZED:
                 if _LOADED_SHIM is not None and _LOADED_SHIM_INODE_KEY == inode_key:

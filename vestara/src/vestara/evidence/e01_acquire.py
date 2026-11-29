@@ -316,7 +316,11 @@ class E01AcquisitionResult:
             "evidence": self.evidence_record.to_dict(),
             "commit_outcome": self.commit_result.outcome.value,
             "commit_intent_relpath": self.commit_result.commit_intent_relpath,
-            "wal_checkpoint_warnings": list(self.commit_result.warnings),
+            "wal_checkpoint_warnings": (
+                [self.commit_result.wal_checkpoint_warning]
+                if self.commit_result.wal_checkpoint_warning
+                else []
+            ),
             "source_protection_assurance": self.source_protection_assurance,
             "standard_ro_fallback_used": self.standard_ro_fallback_used,
             "continuous_kernel_write_block_guaranteed": self.continuous_kernel_write_block_guaranteed,

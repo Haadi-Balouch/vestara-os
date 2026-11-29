@@ -1,0 +1,78 @@
+==> Running kernel: 6.12.117-vestara
+==> Created 8 MiB partitioned synthetic evidence disk (SHA-256: 8a19efc213ffb1eb8e71c4b1eb1c483dfdc880ca5f4729cf39e5b36d466bbeec)
+==> Attached partitioned loop device: /dev/loop0 (partition: /dev/loop0p1)
+==> Designating /dev/loop0 as protected evidence via vestara CLI
+{
+  "device_name": "loop0",
+  "device_ro": true,
+  "disk_ro": true,
+  "kernel_evidence_locked": true,
+  "parent_disk": "loop0",
+  "protection_state": "KERNEL_EVIDENCE_LOCKED_RO",
+  "sysfs_path": "/sys/block/loop0"
+}
+==> Verifying F2 partition protection status on /dev/loop0p1
+{
+  "device_name": "loop0p1",
+  "device_ro": true,
+  "disk_ro": true,
+  "kernel_evidence_locked": true,
+  "parent_disk": "loop0",
+  "protection_state": "KERNEL_EVIDENCE_LOCKED_RO",
+  "sysfs_path": "/sys/block/loop0/loop0p1"
+}
+==> Testing root bypass & passthrough attempts on whole disk (/dev/loop0)
+PASS: BLKROSET(0) rejected on /dev/loop0 (errno=1: Operation not permitted)
+PASS: BLKROGET on /dev/loop0 still reports ro=1
+PASS: BLKDISCARD rejected on /dev/loop0 (errno=1: Operation not permitted)
+PASS: BLKSECDISCARD rejected on /dev/loop0 (errno=1: Operation not permitted)
+PASS: BLKZEROOUT rejected on /dev/loop0 (errno=1: Operation not permitted)
+PASS: BLKPG rejected on /dev/loop0 (errno=1: Operation not permitted)
+PASS: SG_IO (WRITE_10 0x2a) rejected on /dev/loop0 (errno=1: Operation not permitted)
+PASS: SG_IO (FORMAT_UNIT 0x04) rejected on /dev/loop0 (errno=1: Operation not permitted)
+PASS: SG_IO (SYNCHRONIZE_CACHE 0x35) rejected on /dev/loop0 (errno=1: Operation not permitted)
+PASS: SCSI_IOCTL_SEND_COMMAND rejected on /dev/loop0 (errno=1: Operation not permitted)
+PASS: O_DIRECT pwrite(4096) rejected on /dev/loop0 (errno=1: Operation not permitted)
+PASS: mmap(PROT_WRITE, MAP_SHARED) rejected on /dev/loop0 (errno=13: Permission denied)
+==> Testing root bypass & passthrough attempts on partition (/dev/loop0p1)
+PASS: BLKROSET(0) rejected on /dev/loop0p1 (errno=1: Operation not permitted)
+PASS: BLKROGET on /dev/loop0p1 still reports ro=1
+PASS: BLKDISCARD rejected on /dev/loop0p1 (errno=1: Operation not permitted)
+PASS: BLKSECDISCARD rejected on /dev/loop0p1 (errno=1: Operation not permitted)
+PASS: BLKZEROOUT rejected on /dev/loop0p1 (errno=1: Operation not permitted)
+PASS: BLKPG rejected on /dev/loop0p1 (errno=1: Operation not permitted)
+PASS: SG_IO (WRITE_10 0x2a) rejected on /dev/loop0p1 (errno=1: Operation not permitted)
+PASS: SG_IO (FORMAT_UNIT 0x04) rejected on /dev/loop0p1 (errno=1: Operation not permitted)
+PASS: SG_IO (SYNCHRONIZE_CACHE 0x35) rejected on /dev/loop0p1 (errno=1: Operation not permitted)
+PASS: SCSI_IOCTL_SEND_COMMAND rejected on /dev/loop0p1 (errno=1: Operation not permitted)
+PASS: O_DIRECT pwrite(4096) rejected on /dev/loop0p1 (errno=1: Operation not permitted)
+PASS: mmap(PROT_WRITE, MAP_SHARED) rejected on /dev/loop0p1 (errno=13: Permission denied)
+==> Testing sysfs unlock attempt (writing 0 to /sys/block/loop0/vestara_protected)
+PASS: writing 0 to /sys/block/loop0/vestara_protected was rejected (-EPERM)
+==> Testing direct dd write attempts to /dev/loop0 and /dev/loop0p1
+PASS: dd write to /dev/loop0 was rejected
+PASS: dd write to /dev/loop0p1 was rejected
+==> Post-attack SHA-256: 8a19efc213ffb1eb8e71c4b1eb1c483dfdc880ca5f4729cf39e5b36d466bbeec
+PASS: Partitioned evidence image SHA-256 is 100% identical before and after all root bypass attempts.
+
+==> Recent VESTARA-EVIDENCE-PROTECT kernel log entries:
+[91462.899291] VESTARA-EVIDENCE-PROTECT: denied sysfs unlock attempt (val=0) on disk loop0 by pid=131997 comm=sh
+[111809.312428] VESTARA-EVIDENCE-PROTECT: denied BLKROSET(0) on loop0 (disk loop0) by pid=174478 comm=ro_bypass_teste
+[111809.312509] VESTARA-EVIDENCE-PROTECT: denied BLKDISCARD on loop0 by pid=174478 comm=ro_bypass_teste
+[111809.312516] VESTARA-EVIDENCE-PROTECT: denied BLKSECDISCARD on loop0 by pid=174478 comm=ro_bypass_teste
+[111809.312520] VESTARA-EVIDENCE-PROTECT: denied BLKZEROOUT on loop0 by pid=174478 comm=ro_bypass_teste
+[111809.312524] VESTARA-EVIDENCE-PROTECT: denied BLKPG on loop0 by pid=174478 comm=ro_bypass_teste
+[111809.312528] VESTARA-EVIDENCE-PROTECT: denied SG_IO write transfer (TO_DEV) on loop0 by pid=174478 comm=ro_bypass_teste
+[111809.312532] VESTARA-EVIDENCE-PROTECT: denied SG_IO CDB 0x04 on loop0 by pid=174478 comm=ro_bypass_teste
+[111809.312536] VESTARA-EVIDENCE-PROTECT: denied SG_IO CDB 0x35 on loop0 by pid=174478 comm=ro_bypass_teste
+[111809.312540] VESTARA-EVIDENCE-PROTECT: denied raw passthrough ioctl 0x1 on loop0 by pid=174478 comm=ro_bypass_teste
+[111809.354698] VESTARA-EVIDENCE-PROTECT: denied BLKROSET(0) on loop0p1 (disk loop0) by pid=174482 comm=ro_bypass_teste
+[111809.354821] VESTARA-EVIDENCE-PROTECT: denied BLKDISCARD on loop0p1 by pid=174482 comm=ro_bypass_teste
+[111809.354828] VESTARA-EVIDENCE-PROTECT: denied BLKSECDISCARD on loop0p1 by pid=174482 comm=ro_bypass_teste
+[111809.354832] VESTARA-EVIDENCE-PROTECT: denied BLKZEROOUT on loop0p1 by pid=174482 comm=ro_bypass_teste
+[111809.354836] VESTARA-EVIDENCE-PROTECT: denied BLKPG on loop0p1 by pid=174482 comm=ro_bypass_teste
+[111809.354840] VESTARA-EVIDENCE-PROTECT: denied SG_IO write transfer (TO_DEV) on loop0p1 by pid=174482 comm=ro_bypass_teste
+[111809.354854] VESTARA-EVIDENCE-PROTECT: denied SG_IO CDB 0x04 on loop0p1 by pid=174482 comm=ro_bypass_teste
+[111809.354859] VESTARA-EVIDENCE-PROTECT: denied SG_IO CDB 0x35 on loop0p1 by pid=174482 comm=ro_bypass_teste
+[111809.354864] VESTARA-EVIDENCE-PROTECT: denied raw passthrough ioctl 0x1 on loop0p1 by pid=174482 comm=ro_bypass_teste
+[111809.388522] VESTARA-EVIDENCE-PROTECT: denied sysfs unlock attempt (val=0) on disk loop0 by pid=174486 comm=sh

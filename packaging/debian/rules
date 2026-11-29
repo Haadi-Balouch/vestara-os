@@ -1,0 +1,275 @@
+#!/usr/bin/make -f
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+export PYTHONDONTWRITEBYTECODE = 1
+export LC_ALL = C.UTF-8
+
+PKG_NAME := vestara-tools
+PKG_DIR := $(CURDIR)/debian/$(PKG_NAME)
+BUILD_OUT := $(CURDIR)/build
+DEB_VERSION := $(shell dpkg-parsechangelog -S Version)
+
+define INSTALL_PY_SCRIPT
+import os
+import shutil
+import stat
+import sys
+
+src = sys.argv[1]
+dst = sys.argv[2]
+shutil.rmtree(dst, ignore_errors=True)
+for root, dirs, files in os.walk(src, followlinks=False):
+    dirs[:] = sorted(d for d in dirs if d != "__pycache__")
+    rel = os.path.relpath(root, src)
+    out_dir = dst if rel == "." else os.path.join(dst, rel)
+    os.makedirs(out_dir, mode=0o755, exist_ok=True)
+    for d in dirs:
+        dp = os.path.join(root, d)
+        if stat.S_ISLNK(os.lstat(dp).st_mode):
+            raise SystemExit(f"FATAL: symlink directory rejected: {dp}")
+    for fn in sorted(files):
+        if fn.endswith((".c", ".pyc", ".pyo")):
+            continue
+        sp = os.path.join(root, fn)
+        st = os.lstat(sp)
+        if stat.S_ISLNK(st.st_mode) or not stat.S_ISREG(st.st_mode):
+            raise SystemExit(f"FATAL: non-regular or symlink file rejected: {sp}")
+        out_file = os.path.join(out_dir, fn)
+        shutil.copyfile(sp, out_file)
+        os.chmod(out_file, 0o644)
+endef
+export INSTALL_PY_SCRIPT
+
+define POST_STRIP_SCRIPT
+import datetime
+import hashlib
+import json
+import os
+import pathlib
+import subprocess
+import sys
+
+from vestara.evidence._native.build_sandbox_launcher import verify_compiled_launcher
+from vestara.evidence._native.build_shim import verify_compiled_shim
+
+pkg_dir = pathlib.Path(sys.argv[1])
+pkg_ver = sys.argv[2]
+shim_p = pkg_dir / "usr/lib/vestara/libvestara_ewf_shim.so"
+launch_p = pkg_dir / "usr/lib/vestara/vestara_ewf_sandbox_launcher"
+
+
+def sha256_of(path_obj: pathlib.Path) -> str:
+    h = hashlib.sha256()
+    with path_obj.open("rb") as fh:
+        for chunk in iter(lambda: fh.read(65536), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def dpkg_ver(pkg: str) -> str:
+    fmt = "-f=" + chr(36) + "{Version}"
+    out = subprocess.check_output(["dpkg-query", "-W", fmt, pkg], text=True).strip()
+    if not out:
+        raise SystemExit(f"FATAL: missing dpkg version for {pkg}")
+    return out
+
+
+s_needed, s_syms, s_relro, s_nx, s_ewf_so, s_ewf_needed, s_bfio = verify_compiled_shim(shim_p)
+l_needed, l_pie, l_relro, l_nx = verify_compiled_launcher(launch_p)
+
+epoch = int(os.environ.get("SOURCE_DATE_EPOCH", "0"))
+build_ts = datetime.datetime.fromtimestamp(epoch, tz=datetime.timezone.utc).strftime(
+    "%Y-%m-%dT%H:%M:%SZ"
+)
+
+manifest = {
+    "schema_version": 1,
+    "package_name": "vestara-tools",
+    "package_version": pkg_ver,
+    "build_timestamp_utc": build_ts,
+    "trust_qualification": "INTEGRITY_REFERENCE_NOT_INDEPENDENT_TRUST_ANCHOR",
+    "libewf2_dpkg_version": dpkg_ver("libewf2"),
+    "libewf_dev_dpkg_version": dpkg_ver("libewf-dev"),
+    "artifacts": {
+        "libvestara_ewf_shim.so": {
+            "installed_path": "/usr/lib/vestara/libvestara_ewf_shim.so",
+            "sha256": sha256_of(shim_p),
+            "size_bytes": shim_p.stat().st_size,
+            "expected_mode": "0o555",
+            "dt_needed": list(s_needed),
+            "exported_symbols": list(s_syms),
+            "has_full_relro": bool(s_relro),
+            "has_nx_stack": bool(s_nx),
+            "libewf_so_path": s_ewf_so,
+            "libewf_dt_needed": list(s_ewf_needed),
+            "libewf_declares_libbfio": bool(s_bfio),
+        },
+        "vestara_ewf_sandbox_launcher": {
+            "installed_path": "/usr/lib/vestara/vestara_ewf_sandbox_launcher",
+            "sha256": sha256_of(launch_p),
+            "size_bytes": launch_p.stat().st_size,
+            "expected_mode": "0o555",
+            "dt_needed": list(l_needed),
+            "is_pie": bool(l_pie),
+            "has_full_relro": bool(l_relro),
+            "has_nx_stack": bool(l_nx),
+        },
+    },
+}
+
+out_path = pkg_dir / "usr/share/vestara/native-artifacts.json"
+out_path.write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+endef
+export POST_STRIP_SCRIPT
+
+define STAGE3_VERIFY_SCRIPT
+import hashlib
+import json
+import os
+import pathlib
+import stat
+import sys
+
+pkg_dir = pathlib.Path(sys.argv[1])
+lib_dir = pkg_dir / "usr/lib/vestara"
+entries = sorted(p.name for p in lib_dir.iterdir())
+expected = ["libvestara_ewf_shim.so", "vestara_ewf_sandbox_launcher"]
+assert entries == expected, f"Unexpected /usr/lib/vestara entries: {entries}"
+
+manifest = json.loads(
+    (pkg_dir / "usr/share/vestara/native-artifacts.json").read_text(encoding="utf-8")
+)
+for name in expected:
+    p = lib_dir / name
+    st = os.lstat(p)
+    assert stat.S_ISREG(st.st_mode) and not stat.S_ISLNK(st.st_mode), f"Not regular file: {p}"
+    mode = stat.S_IMODE(st.st_mode)
+    assert mode == 0o555 and (mode & 0o222) == 0, f"Bad mode {oct(mode)} on {p}"
+    digest = hashlib.sha256(p.read_bytes()).hexdigest()
+    assert digest == manifest["artifacts"][name]["sha256"], f"Post-strip SHA-256 mismatch on {name}"
+
+py_root = pkg_dir / "usr/share/vestara/python"
+worker_found = False
+for root, dirs, files in os.walk(py_root, followlinks=False):
+    for name in dirs + files:
+        fp = os.path.join(root, name)
+        st = os.lstat(fp)
+        assert not stat.S_ISLNK(st.st_mode), f"Forbidden symlink in python tree: {fp}"
+        assert (stat.S_IMODE(st.st_mode) & 0o022) == 0, f"Forbidden write bit on {fp}"
+        if stat.S_ISREG(st.st_mode):
+            assert not name.endswith((".c", ".pyc", ".pyo")), f"Forbidden file in python tree: {fp}"
+            if os.path.relpath(fp, py_root) == "vestara/evidence/ewf_verify_worker.py":
+                worker_found = True
+
+assert worker_found, "Missing vestara/evidence/ewf_verify_worker.py in private Python tree"
+endef
+export STAGE3_VERIFY_SCRIPT
+
+%:
+	dh $@
+
+override_dh_auto_clean:
+	rm -rf $(BUILD_OUT)
+
+override_dh_auto_build:
+	mkdir -p $(BUILD_OUT)
+	PYTHONPATH=$(CURDIR)/vestara/src python3 -S -m vestara.evidence._native.build_shim \
+		--source $(CURDIR)/vestara/src/vestara/evidence/_native/_ewf_shim.c \
+		--output $(BUILD_OUT)/libvestara_ewf_shim.so --json
+	PYTHONPATH=$(CURDIR)/vestara/src python3 -S -m vestara.evidence._native.build_sandbox_launcher \
+		--source $(CURDIR)/vestara/src/vestara/evidence/_native/_ewf_sandbox_launcher.c \
+		--output $(BUILD_OUT)/vestara_ewf_sandbox_launcher
+
+override_dh_auto_test:
+	@echo "Skipping dh_auto_test during .deb build; full unit and privileged suites run in Phase 5 verification."
+
+override_dh_auto_install:
+	# Install native ELF binaries with 0755 temporarily so dh_strip can strip cleanly;
+	# override_dh_fixperms restores strict mode 0555 and verifies post-strip digests.
+	install -D -m 0755 $(BUILD_OUT)/libvestara_ewf_shim.so \
+		$(PKG_DIR)/usr/lib/vestara/libvestara_ewf_shim.so
+	install -D -m 0755 $(BUILD_OUT)/vestara_ewf_sandbox_launcher \
+		$(PKG_DIR)/usr/lib/vestara/vestara_ewf_sandbox_launcher
+
+	# Install isolated private Python tree under /usr/share/vestara/python/vestara/
+	# strictly excluding C sources, bytecode, and any symlinks.
+	python3 -S -c "$$INSTALL_PY_SCRIPT" \
+		$(CURDIR)/vestara/src/vestara $(PKG_DIR)/usr/share/vestara/python/vestara
+
+	# Install deterministic vestara.pth ahead of all dist-packages/site-packages entries
+	# (defeating conflicting dist-packages/vestara while preserving explicit PYTHONPATH).
+	install -d -m 0755 $(PKG_DIR)/usr/lib/python3/dist-packages
+	printf 'import sys; _p = "/usr/share/vestara/python"; (_p in sys.path and sys.path.remove(_p)); _i = next((i for i, d in enumerate(sys.path) if "dist-packages" in d or "site-packages" in d), len(sys.path)); sys.path.insert(_i, _p)\n' \
+		> $(PKG_DIR)/usr/lib/python3/dist-packages/vestara.pth
+	chmod 0644 $(PKG_DIR)/usr/lib/python3/dist-packages/vestara.pth
+
+	# Install isolated CLI entrypoint (/usr/bin/vestara) using python3 -I + fail-closed containment check.
+	install -d -m 0755 $(PKG_DIR)/usr/bin
+	printf '%s\n' \
+		'#!/usr/bin/python3 -I' \
+		'# SPDX-License-Identifier: GPL-3.0-or-later' \
+		'import pathlib' \
+		'import sys' \
+		'' \
+		'_VESTARA_PY_ROOT = "/usr/share/vestara/python"' \
+		'if _VESTARA_PY_ROOT in sys.path:' \
+		'    sys.path.remove(_VESTARA_PY_ROOT)' \
+		'sys.path.insert(0, _VESTARA_PY_ROOT)' \
+		'' \
+		'import vestara' \
+		'_resolved = pathlib.Path(vestara.__file__).resolve()' \
+		'_expected_root = pathlib.Path(_VESTARA_PY_ROOT, "vestara").resolve()' \
+		'if not _resolved.is_relative_to(_expected_root):' \
+		'    raise SystemExit(' \
+		'        f"FATAL: vestara imported from untrusted path {_resolved}; expected under {_expected_root}"' \
+		'    )' \
+		'' \
+		'from vestara.cli.main import main' \
+		'' \
+		'if __name__ == "__main__":' \
+		'    raise SystemExit(main())' \
+		> $(PKG_DIR)/usr/bin/vestara
+	chmod 0755 $(PKG_DIR)/usr/bin/vestara
+
+	# Install sibling DFIR data directories (never inside /usr/share/vestara/python/).
+	install -d -m 0755 $(PKG_DIR)/usr/share/vestara
+	cp -a $(CURDIR)/vestara/playbooks $(PKG_DIR)/usr/share/vestara/playbooks
+	cp -a $(CURDIR)/vestara/rules $(PKG_DIR)/usr/share/vestara/rules
+	cp -a $(CURDIR)/testdata $(PKG_DIR)/usr/share/vestara/testdata
+	find $(PKG_DIR)/usr/share/vestara/testdata -type d -name __pycache__ -prune -exec rm -rf {} +
+	find $(PKG_DIR)/usr/share/vestara/testdata -type f \( -name '*.pyc' -o -name '*.pyo' \) -delete
+
+	# Install package documentation.
+	install -D -m 0644 $(CURDIR)/docs/limitations.md \
+		$(PKG_DIR)/usr/share/doc/$(PKG_NAME)/limitations.md
+	install -D -m 0644 $(CURDIR)/docs/e01-operations-guide.md \
+		$(PKG_DIR)/usr/share/doc/$(PKG_NAME)/e01-operations-guide.md
+
+override_dh_fixperms:
+	dh_fixperms
+	# Keep /usr/lib/vestara/* temporarily 0755 until dh_strip completes (debhelper 13 runs
+	# dh_fixperms before dh_strip); override_dh_strip restores strict 0555 and runs Stage 2 + 3 gates.
+	chmod 0755 $(PKG_DIR)/usr/lib/vestara \
+		$(PKG_DIR)/usr/lib/vestara/libvestara_ewf_shim.so \
+		$(PKG_DIR)/usr/lib/vestara/vestara_ewf_sandbox_launcher \
+		$(PKG_DIR)/usr/bin/vestara
+	find $(PKG_DIR)/usr/share/vestara/python -type d -exec chmod 0755 {} +
+	find $(PKG_DIR)/usr/share/vestara/python -type f -exec chmod 0644 {} +
+	chmod 0644 $(PKG_DIR)/usr/lib/python3/dist-packages/vestara.pth
+
+override_dh_dwz:
+	@echo "Skipping dh_dwz (native binaries compiled without DWARF debug info)."
+
+override_dh_strip:
+	dh_strip
+	# Stage 2: Re-verify BOTH post-strip native binaries with frozen Phase 4a/4b ELF gates,
+	# then write deterministic /usr/share/vestara/native-artifacts.json from post-strip hashes.
+	PYTHONPATH=$(CURDIR)/vestara/src python3 -S -c "$$POST_STRIP_SCRIPT" \
+		$(PKG_DIR) $(DEB_VERSION)
+	# Stage 3: Restore exact 0555 on post-strip native binaries and verify staged permissions,
+	# post-strip hashes, and symlink-free private Python tree before dh_md5sums / dh_builddeb.
+	chmod 0755 $(PKG_DIR)/usr/lib/vestara
+	chmod 0555 $(PKG_DIR)/usr/lib/vestara/libvestara_ewf_shim.so \
+		$(PKG_DIR)/usr/lib/vestara/vestara_ewf_sandbox_launcher
+	chmod 0644 $(PKG_DIR)/usr/share/vestara/native-artifacts.json
+	python3 -S -c "$$STAGE3_VERIFY_SCRIPT" $(PKG_DIR)

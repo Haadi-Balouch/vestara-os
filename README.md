@@ -2,13 +2,12 @@
 
 **A Customized, Recompiled Debian 13 ("trixie") Live Linux Distribution for Digital Forensics and Incident Response (DFIR)**
 
-![Version](https://img.shields.io/badge/version-0.1.1-blue)
+![Version](https://img.shields.io/badge/version-0.2.0-blue)
 ![Base OS](https://img.shields.io/badge/base-Debian%2013%20(trixie)%20amd64-A81D33)
 ![Kernel](https://img.shields.io/badge/kernel-6.12.117--vestara-007ec6)
-![Tests](https://img.shields.io/badge/tests-26%2F26%20passing-brightgreen)
 ![License](https://img.shields.io/badge/license-GPL--2.0%20%2F%20GPL--3.0-orange)
 
-**VESTARA OS** is a purpose-built live forensic operating system developed for the university **Operating Systems Lab (CLO-2: *"Design and develop a customized, recompiled version of an open-source operating system"*)**. Rather than simply bundling existing forensic utilities onto a stock Linux kernel, VESTARA OS combines a **custom-patched Linux 6.12 LTS kernel** (`6.12.117-vestara`) that enforces irreversible block-layer read-only protection on designated evidence disks with an integrated **cryptographically verifiable DFIR engine** covering acquisition, chain-of-custody, mode-separated investigation playbooks, MITRE ATT&CK correlation, and offline-verifiable reporting.
+**VESTARA OS** is a purpose-built live forensic operating system built on Debian 13 ("trixie") amd64. It combines a **custom-patched Linux 6.12 LTS kernel** (`6.12.117-vestara`) that enforces irreversible block-layer read-only protection on designated evidence disks with an integrated **cryptographically verifiable DFIR engine** packaged as `vestara-tools` (`0.2.0-1`), featuring EnCase **E01 forensic acquisition**, **Mode 1 namespace/seccomp-isolated E01 verification**, crash-durable **commit & recovery**, **hash-linked Ed25519 custody journals**, **mode-separated investigation playbooks**, **MITRE ATT&CK correlation**, and **offline-verifiable reporting**.
 
 ---
 
@@ -16,127 +15,64 @@
 
 | Subsystem | What It Does | Implementation |
 | :--- | :--- | :--- |
-| **1. Kernel-Enforced Evidence Device Protection** | Latches `GD_EVIDENCE_PROTECTED` on `struct gendisk` via `/sys/block/<disk>/vestara_protected`. Once set to `1`, even `root` (`CAP_SYS_ADMIN`) cannot clear read-only state via `BLKROSET(0)`, `set_disk_ro(0)`, or sysfs (`-EPERM`), destructive ioctls (`BLKDISCARD`, `BLKSECDISCARD`, `BLKZEROOUT`) are blocked, write `bio`s are rejected at `submit_bio_noacct` (`-EIO`), and every attempt is logged in `dmesg` with `VESTARA-EVIDENCE-PROTECT`. | [`kernel/patches/0001-block-evidence-device-protection.patch`](kernel/patches/0001-block-evidence-device-protection.patch), [`docs/kernel-evidence-protection.md`](docs/kernel-evidence-protection.md) |
-| **2. Forensic Live ISO (`SquashFS` + `OverlayFS`)** | Hybrid BIOS/UEFI live image built with Debian `live-build`, booting `6.12.117-vestara` with `noswap`, masked `swap.target`, and udev rules (`99-vestara-evidence-guard.rules`) that inhibit desktop automounting and enforce read-only block posture on hot-plugged storage. | [`live-build/`](live-build/) |
-| **3. Evidence Engine & Verify-or-Abort Gate** | Refuses to acquire any block device unless `/sys/block/<disk>/vestara_protected == 1` and `/ro == 1` (`KERNEL_EVIDENCE_LOCKED_RO`). Streams raw images while computing dual **SHA-256** and **BLAKE2b-256** hashes in a single pass, detects single-byte tampering on re-verification, and plans safe read-only mounts (`ro,noload,noexec,nodev,nosuid`). | [`vestara/src/vestara/evidence/`](vestara/src/vestara/evidence/) |
-| **4. Hash-Linked Custody Journal & Ed25519 Signatures** | Every action (`CASE_INIT`, `EVIDENCE_ACQUIRED`, `EVIDENCE_VERIFIED`, `ARTIFACT_COLLECTED`, `CORRELATION_COMPLETED`, `REPORT_EXPORTED`) is recorded in a SHA-256 hash-linked SQLite journal with **RFC 8032 Ed25519** signed checkpoints and offline-verifiable JSON manifests. | [`vestara/src/vestara/evidence/custody.py`](vestara/src/vestara/evidence/custody.py), [`manifest.py`](vestara/src/vestara/evidence/manifest.py) |
-| **5. Mode-Separated Investigation Orchestrator** | Enforces strict architectural separation ([ADR 0005](docs/adr/0005-live-and-offline-collection-are-separate.md)) between **Offline Disk Analysis** (`OfflineCollector` reading mounted filesystem trees) and **Live Remote Triage** (`LiveSshCollector` over SSH). Every collected artefact and timeline event is tagged with its `acquisition_mode` (`offline` vs. `live`). | [`vestara/src/vestara/orchestrator/`](vestara/src/vestara/orchestrator/), [`vestara/playbooks/`](vestara/playbooks/) |
-| **6. UTC Timeline & MITRE ATT&CK Correlation** | Normalizes authentication logs, `/etc/passwd`, cron jobs, `authorized_keys`, shell histories, and live process/socket tables into a chronological UTC timeline and evaluates deterministic rules (`VESTARA-RULE-001` through `VESTARA-RULE-008`) with full SHA-256 artefact provenance. | [`vestara/src/vestara/correlation/engine.py`](vestara/src/vestara/correlation/engine.py), [`vestara/rules/linux-compromise-rules.yaml`](vestara/rules/linux-compromise-rules.yaml) |
-| **7. Self-Contained HTML Report & Local Dashboard** | Exports dark-mode HTML case reports (`report.html`), canonical `summary.json`, and signed `manifest.json`, and serves a loopback-only (`127.0.0.1`) web dashboard. | [`vestara/src/vestara/reporting/report.py`](vestara/src/vestara/reporting/report.py), [`vestara/src/vestara/dashboard/server.py`](vestara/src/vestara/dashboard/server.py) |
-
----
-
-## System Architecture
-
-```mermaid
-flowchart TB
-    subgraph ISO["VESTARA OS Live ISO (Debian 13 'trixie' amd64)"]
-        K["Custom Patched Kernel 6.12.117-vestara<br/>GD_EVIDENCE_PROTECTED + bio_check_ro + ioctl/sysfs lock"]
-        UDEV["Forensic Policy Layer<br/>99-vestara-evidence-guard.rules + noswap + swap.target masked"]
-    end
-
-    subgraph ENGINE["vestara Python DFIR Engine"]
-        CLI["vestara CLI"]
-        EV["Evidence Engine<br/>Verify-or-Abort Gate + Dual SHA-256/BLAKE2b + RO Mount Planner"]
-        CASE["SQLite Case Workspace (case.sqlite)<br/>Hash-Linked Custody Journal + RFC 8032 Ed25519 Checkpoints"]
-        OFF["OfflineCollector<br/>(Mounted Read-Only Disk Root)"]
-        LIVE["LiveSshCollector<br/>(Remote Volatile Triage over SSH)"]
-        CORR["UTC Timeline & MITRE ATT&CK Correlation Engine<br/>(VESTARA-RULE-001 .. VESTARA-RULE-008)"]
-        REP["HTML Report + Signed Manifest Exporter + 127.0.0.1 Dashboard"]
-    end
-
-    DISK["Suspect Evidence Disk<br/>(/dev/sdX, /dev/nvme0n1, /dev/loopX)"]
-    TARGET["Running Target Host<br/>(Untrusted Live SSH)"]
-
-    DISK --> K
-    UDEV --> K
-    CLI --> EV
-    EV -- "Verify /sys/block/<disk>/vestara_protected == 1" --> K
-    EV --> CASE
-    CLI --> OFF
-    CLI --> LIVE
-    LIVE --> TARGET
-    OFF --> CASE
-    LIVE --> CASE
-    CASE --> CORR
-    CORR --> REP
-```
-
----
-
-## Verified Build & CLO-2 Proof Summary (`v0.1.1` & `v0.1.0`)
-
-All proof-of-customization artefacts from compiling and testing `6.12.117-vestara` and building the Live ISO are preserved in [`proof/v0.1.1/`](proof/v0.1.1/README.md) (hardened maintenance release) and [`proof/v0.1/`](proof/v0.1/README.md) (immutable `v0.1.0` baseline at commit `c7c2cbb`):
-
-| Deliverable | Verified Value / SHA-256 (`v0.1.1`) | Proof File |
-| :--- | :--- | :--- |
-| **Booted Kernel Version** | `Linux vestara 6.12.117-vestara #1vestara1 SMP PREEMPT_DYNAMIC x86_64 GNU/Linux` | [`proof/v0.1.1/uname-a.txt`](proof/v0.1.1/uname-a.txt) |
-| **Kernel Source Package** | Debian `linux` `6.12.117-1` (`linux_6.12.117.orig.tar.xz`) | [`proof/v0.1.1/VERSION`](proof/v0.1.1/VERSION) |
-| **Kernel Patch (`F1`+`F2`)** | `0001-block-evidence-device-protection.patch` (`f5e260a627c0...`, 6 files) | [`proof/v0.1.1/0001-block-evidence-device-protection.patch`](proof/v0.1.1/0001-block-evidence-device-protection.patch) |
-| **Kernel Image `.deb`** | `linux-image-6.12.117-vestara_6.12.117-1vestara1_amd64.deb` (`f45ca3c22773...`) | [`proof/v0.1.1/kernel-debs.sha256`](proof/v0.1.1/kernel-debs.sha256) |
-| **Bootable Live ISO (`v0.1.1`)** | `vestara-os-0.1.1-custom-amd64.iso` (`3bb67b2b99ac4f687eee060c17724ad6f01bb64c99b61da749243d3499ec54a5`) | [`proof/v0.1.1/iso.sha256`](proof/v0.1.1/iso.sha256) |
-| **Bootable Live ISO (`v0.1.0`)** | `vestara-os-0.1.0-custom-amd64.iso` (`2378d77482108723194ca5eda43cdea64fb10515ab11bee853b4302722c3a5bb`) | [`proof/v0.1/iso.sha256`](proof/v0.1/iso.sha256) |
-| **Root Bypass & Passthrough Suite** | 28/28 whole-disk (`/dev/loop0`) & partition (`/dev/loop0p1`) checks (`BLKROSET(0)`, `BLKDISCARD`, `BLKSECDISCARD`, `BLKZEROOUT`, `BLKPG`, `SG_IO` `WRITE_10`/`FORMAT_UNIT`/`SYNCHRONIZE_CACHE`, `SCSI_IOCTL_SEND_COMMAND`, `O_DIRECT pwrite`, `mmap(PROT_WRITE)`, sysfs `0`, `dd`) rejected (`-EPERM`), image SHA-256 unchanged | [`proof/v0.1.1/kernel-test-output.txt`](proof/v0.1.1/kernel-test-output.txt), [`dmesg-vestara.txt`](proof/v0.1.1/dmesg-vestara.txt) |
-| **Sample DFIR Case Report** | Full offline + live correlated report (`CASE-2026-CLO2-DEMO`) with Ed25519-signed manifest | [`proof/v0.1.1/sample-case-report/report.html`](proof/v0.1.1/sample-case-report/report.html) |
+| **1. Kernel-Enforced Evidence Device Protection** | Latches `GD_EVIDENCE_PROTECTED` on `struct gendisk` via `/sys/block/<disk>/vestara_protected` (and `block.autoprotect=1`). Once set to `1`, even `root` (`CAP_SYS_ADMIN`) cannot clear read-only state via `BLKROSET(0)`, `set_disk_ro(0)`, or sysfs (`-EPERM`); destructive ioctls (`BLKDISCARD`, `BLKSECDISCARD`, `BLKZEROOUT`, `BLKPG`, destructive `SG_IO`/`SCSI`/`NVMe` passthrough) and write `bio`s are rejected and audited in `dmesg` with `VESTARA-EVIDENCE-PROTECT`. | [`kernel/patches/0001-block-evidence-device-protection.patch`](kernel/patches/0001-block-evidence-device-protection.patch), [`docs/kernel-evidence-protection.md`](docs/kernel-evidence-protection.md) |
+| **2. Production E01 Acquisition & Hardened Native Runtime (`v0.2.0`)** | 13-step E01 acquisition pipeline (`--format e01`) with 4-gate source safety (`BLKGETDISKSEQ`, holder/swap/collision checks), calibrated 6-term `ext4` capacity planning, hardened C11 `libewf` shim (`/usr/lib/vestara/libvestara_ewf_shim.so`, mode `0555`, Full RELRO, NX), Pass-1 four-way hashing (`SHA-256`, `BLAKE2b`, `MD5`, `SHA-1`), and `VESTARA-READABLE-EXTENTS-V1` bad-sector accounting. | [`vestara/src/vestara/evidence/`](vestara/src/vestara/evidence/), [`docs/e01-operations-guide.md`](docs/e01-operations-guide.md) |
+| **3. Mode 1 Isolated E01 Verification (`Mechanism B`)** | Verifies E01 containers inside a privileged-launched, unprivileged (`65534:65534`) jail using 5 Linux namespaces (`CLONE_NEWNS\|NEWPID\|NEWNET\|NEWIPC\|NEWUTS`), `open_tree(OPEN_TREE_CLONE)` + `move_mount()` + `pivot_root`, zero capabilities, `PR_SET_NO_NEW_PRIVS=1`, strict W^X (`r-xp`), and fail-closed `seccomp-bpf` `TSYNC`, backed by Stage 0–5 custody/SQLite baseline validation and WAL writer-reservation audit persistence. | [`vestara/src/vestara/evidence/ewf_verify_snapshot.py`](vestara/src/vestara/evidence/ewf_verify_snapshot.py), [`e01_verify.py`](vestara/src/vestara/evidence/e01_verify.py) |
+| **4. Crash-Durable Commit, Recovery & Schema v3 Migration** | Single-transaction Barrier 5 SQLite commits paired with permanent `COMMIT_INTENT.json` manifests, 16-row idempotent recovery (`vestara case recover`), and single-transaction Schema v1/v2 -> v3 migration (`vestara case migrate`). | [`vestara/src/vestara/evidence/commit_recovery.py`](vestara/src/vestara/evidence/commit_recovery.py), [`case/migration.py`](vestara/src/vestara/case/migration.py) |
+| **5. Offline Debian Packaging (`vestara-tools`) & Compiler-Free Live ISO** | Packages the isolated private Python tree (`/usr/share/vestara/python/vestara/`), `/usr/bin/vestara` (`-I`), and post-strip verified native ELF binaries (`/usr/lib/vestara/*`) into `vestara-tools_0.2.0-1_amd64.deb`, installed into a clean hybrid BIOS/UEFI Live ISO (`noswap`, `module.sig_enforce=1`, `lockdown=integrity`, zero C compilers/`libewf-dev` in ISO). | [`packaging/`](packaging/), [`live-build/`](live-build/) |
+| **6. Hash-Linked Custody Journal & Ed25519 Signatures** | SHA-256 hash-linked SQLite journal with **RFC 8032 Ed25519** signed checkpoints, isolated `0700` private key store, 5-state trust verification (`TrustedKeyStore`), and offline-verifiable JSON manifests. | [`vestara/src/vestara/evidence/custody.py`](vestara/src/vestara/evidence/custody.py), [`manifest.py`](vestara/src/vestara/evidence/manifest.py) |
+| **7. Mode-Separated Playbooks, Correlation, Reporting & Diagnostics** | Strict separation ([ADR 0005](docs/adr/0005-live-and-offline-collection-are-separate.md)) between `OfflineCollector` (symlink-safe) and `LiveSshCollector` (`StrictHostKeyChecking=yes`), UTC timeline + MITRE ATT&CK rules (`VESTARA-RULE-001`..`008`), self-contained HTML reports, loopback-only (`127.0.0.1`) dashboard, and read-only `vestara doctor`. | [`vestara/src/vestara/orchestrator/`](vestara/src/vestara/orchestrator/), [`diagnostics/doctor.py`](vestara/src/vestara/diagnostics/doctor.py) |
 
 ---
 
 ## Quick Start
 
-### 1. Run the Unit & End-to-End Test Suite (Windows or Linux)
-
-The Python DFIR engine uses only the Python standard library (with optional acceleration from `python3-cryptography` and `python3-yaml` on Debian 13) so all 19 unit and end-to-end tests run offline on both Linux and Windows:
+### 1. Run the Unit & Privileged Test Suites
 
 ```bash
-# On Linux / Debian 13 build VM:
+# On Debian 13 build VM (uses real python3-cryptography):
 make test
+sudo make test-privileged
 
-# On Windows PowerShell:
+# On Windows PowerShell (pure-Python cross-platform tests):
 $env:PYTHONPATH = "vestara/src"
 python -m unittest discover -s vestara/tests/unit -p "test_*.py" -v
 ```
 
-### 2. End-to-End CLI Investigation Workflow
+### 2. Build `vestara-tools` `.deb` & VESTARA OS v0.2.0 Live ISO (Debian 13 Build VM)
+
+See [`docs/build-environment.md`](docs/build-environment.md) and [`docs/e01-operations-guide.md`](docs/e01-operations-guide.md):
 
 ```bash
-# 1. Generate a deterministic synthetic compromised Linux rootfs
-python3 testdata/scripts/make-synthetic-compromise.py /tmp/compromised-rootfs
-
-# 2. Initialize a new signed DFIR case workspace
-PYTHONPATH=vestara/src python3 -m vestara.cli.main case init /tmp/demo-case \
-    --case-id CASE-2026-001 \
-    --examiner "Abdul Haadi" \
-    --title "Compromised Gateway Investigation"
-
-# 3. Execute the offline disk triage playbook against the mounted root tree
-PYTHONPATH=vestara/src python3 -m vestara.cli.main playbook run-offline \
-    /tmp/demo-case \
-    vestara/playbooks/disk-image-offline.yaml \
-    /tmp/compromised-rootfs
-
-# 4. Normalize timeline to UTC and run MITRE ATT&CK correlation rules
-PYTHONPATH=vestara/src python3 -m vestara.cli.main correlate /tmp/demo-case
-
-# 5. Export self-contained HTML report + Ed25519-signed manifest bundle
-PYTHONPATH=vestara/src python3 -m vestara.cli.main report /tmp/demo-case /tmp/demo-report
-
-# 6. Verify hash-linked custody chain and signed manifest offline
-PYTHONPATH=vestara/src python3 -m vestara.cli.main custody verify /tmp/demo-case
-PYTHONPATH=vestara/src python3 -m vestara.cli.main manifest verify /tmp/demo-report/manifest.json
+bash tools/vm-bootstrap.sh  # Install Debian 13 build & test dependencies
+make deb                    # Build & Stage-4-verify out/vestara-tools_0.2.0-1_amd64.deb
+sudo make kernel-test       # Run 28/28 kernel Evidence Device Protection checks (build VM)
+make iso                    # Clean lb clean --purge build of out/vestara-os-0.2.0-custom-amd64.iso
+make proof                  # Collect text-only proof bundle into proof/v0.2.0/ (after ISO tests)
 ```
 
-### 3. Rebuilding the Custom Kernel & Live ISO (Inside Debian 13 Build VM)
-
-See [`docs/build-environment.md`](docs/build-environment.md) for setting up the Debian 13 ("trixie") VirtualBox build environment:
+### 3. E01 Acquisition, Verification & Analysis Workflow (Booted ISO / Installed Debian 13)
 
 ```bash
-make kernel-fetch     # Download & verify SHA-256 of Debian linux 6.12.117-1 source
-make kernel-inspect   # Inspect stock block-layer read-only interfaces
-make kernel-prep      # Apply VESTARA patch, merge vestara.fragment, verify .config
-make kernel           # Compile linux-image-6.12.117-vestara .deb packages
-sudo make kernel-test # Verify root write-unlock and destructive ioctl blocking
-make iso              # Build out/vestara-os-0.1.0-custom-amd64.iso
-make proof            # Collect CLO-2 proof bundle into proof/v0.1/
+# 1. Verify system & native runtime posture (strictly read-only)
+sudo vestara doctor
+
+# 2. Mount persistent investigator ext4 drive at /cases and configure persistent key store
+sudo mount -t ext4 /dev/sdX1 /cases
+export VESTARA_KEY_STORE=/cases/.keys
+
+# 3. Protect suspect disk, initialize case, trust signing pubkey, acquire E01, and verify in Mode 1 sandbox
+sudo vestara evidence protect /dev/sdb
+sudo -E vestara case init /cases/CASE-2026-001 --case-id CASE-2026-001 --examiner "Investigator"
+sudo -E vestara trust add /cases/CASE-2026-001/keys/*.ed25519.pub --label "CASE-2026-001"
+sudo -E vestara evidence acquire /cases/CASE-2026-001 /dev/sdb --evidence-id EV-001 --label "Suspect disk" --format e01
+sudo -E vestara evidence verify /cases/CASE-2026-001 EV-001
+
+# 4. Cross-check with ewfverify and analyze via ewfmount + SleuthKit
+ewfverify /cases/CASE-2026-001/evidence/EV-001.e01/EV-001.E01
+ewfmount /cases/CASE-2026-001/evidence/EV-001.e01/EV-001.E01 /tmp/mnt_ewf
+mmls /tmp/mnt_ewf/ewf1
+fusermount -u /tmp/mnt_ewf
 ```
 
 ---
@@ -146,44 +82,36 @@ make proof            # Collect CLO-2 proof bundle into proof/v0.1/
 ```text
 ├── docs/
 │   ├── adr/                             # Architecture Decision Records (0001–0007)
-│   ├── architecture.md                  # System architecture, SQLite schema & trust boundaries
 │   ├── build-environment.md             # Reproducible Debian 13 VirtualBox build VM guide
-│   ├── comparison.md                    # Comparison vs. CAINE, Tsurugi Linux & Kali Forensic Mode
-│   ├── demo-script.md                   # 5-minute live evaluation script for CLO-2 demo
+│   ├── e01-operations-guide.md          # v0.2.0 packaging, E01 operations, recovery & troubleshooting guide
 │   ├── kernel-evidence-protection.md    # Block-layer investigation, patch design & threat model
-│   └── limitations.md                   # Explicit technical and forensic scope limitations
-├── kernel/
-│   ├── VERSION                          # Pinned Debian 6.12.117-1 source version & SHA-256 digests
-│   ├── config/vestara.fragment          # Documented kernel configuration fragment
-│   ├── patches/                         # GPL-2.0-only block-layer Evidence Device Protection patch
-│   ├── scripts/                         # Source fetch, patch generator, config verifier & builder
-│   └── tests/                           # C ioctl bypass tester (ro_bypass_tester.c) & test harness
-├── live-build/
-│   ├── auto/                            # Debian live-build config/build/clean entry points
-│   ├── config/                          # Package lists, udev rules, hooks & chroot overlays
-│   └── scripts/build-iso.sh             # Automated hybrid Live ISO builder
-├── proof/v0.1/                          # Committed CLO-2 proof artefacts & sample HTML case report
+│   ├── limitations.md                   # Explicit technical, epistemic and forensic scope limitations
+│   └── testing/TEST_STRATEGY.md         # v0.2.0 unit, privileged, packaging & ISO test strategy
+├── kernel/                              # Pinned Debian 6.12.117-1 kernel patch, config & bypass suite
+├── live-build/                          # Debian live-build configuration & clean v0.2.0 ISO builder
+├── packaging/                           # Debian `vestara-tools` packaging metadata & offline `.deb` builder
+├── proof/                               # Immutable text-only proof bundles (`v0.1/`, `v0.1.1/`, `v0.2.0/`)
 ├── testdata/scripts/                    # Deterministic synthetic compromised Linux generator
-├── tools/                               # Build VM bootstrap & proof collection scripts
-└── vestara/                             # Python DFIR toolkit (case, evidence, orchestrator,
-                                         # correlation, reporting, dashboard, CLI & unit tests)
+├── tools/                               # Build VM bootstrap & text-only proof collection scripts
+└── vestara/                             # Python DFIR toolkit, native C11 E01 shim/launcher & unit tests
 ```
 
 ---
 
 ## Technical Scope & Honest Limitations
 
-1. **Software Write-Protection vs. Hardware Write-Blocker:** VESTARA's custom kernel patch enforces irreversible read-only posture at the Linux kernel block layer (`submit_bio_noacct`, `blkdev_roset`, `set_disk_ro`, sysfs `vestara_protected`, and destructive ioctls). It is a **software control inside the operating system kernel** and is **not** a substitute for a NIST CFTT-validated physical hardware write blocker against controller firmware or bus-level DMA faults.
-2. **Integrity vs. Legal Admissibility:** Dual SHA-256 + BLAKE2b hashing, hash-linked custody journals, and Ed25519 signatures provide mathematical tamper-evidence from acquisition onward; they do not by themselves constitute legal certification.
-3. **Offline vs. Live Collection:** Offline disk analysis (`OfflineCollector`) and live remote triage over SSH (`LiveSshCollector`) are strictly separated ([ADR 0005](docs/adr/0005-live-and-offline-collection-are-separate.md)). Live telemetry from a potentially compromised host is untrusted and explicitly labelled `live` throughout the database, timeline, and report.
+1. **Software Write-Protection vs. Hardware Write-Blocker:** VESTARA's custom kernel patch enforces irreversible read-only posture at the Linux block layer; it is a **software control inside the operating system kernel** and not a substitute for a NIST CFTT-validated physical hardware write blocker.
+2. **Epistemic Scope of E01 Verification:** Successful E01 container verification proves that the stored segments faithfully reconstruct the acquired logical stream recorded at acquisition time; it does **not** prove that the original physical source device remained unmodified throughout acquisition.
+3. **Volatile Live ISO Storage:** `/` and `/cases` are volatile RAM OverlayFS until an investigator mounts persistent storage at `/cases`.
+4. **Offline vs. Live Collection:** Offline disk analysis (`OfflineCollector`) and live remote triage over SSH (`LiveSshCollector`) are strictly separated ([ADR 0005](docs/adr/0005-live-and-offline-collection-are-separate.md)).
 
-For complete details, see [`docs/limitations.md`](docs/limitations.md) and [`docs/comparison.md`](docs/comparison.md).
+For complete details, see [`docs/limitations.md`](docs/limitations.md) and [`docs/e01-operations-guide.md`](docs/e01-operations-guide.md).
 
 ---
 
 ## License
 
 - **Kernel patches and configuration (`kernel/`):** `GPL-2.0-only` ([`LICENSES/GPL-2.0-only.txt`](LICENSES/GPL-2.0-only.txt))
-- **Userspace DFIR engine, build scripts, and documentation:** `GPL-3.0-or-later` ([`LICENSES/GPL-3.0-or-later.txt`](LICENSES/GPL-3.0-or-later.txt))
+- **Userspace DFIR engine, packaging, build scripts, and documentation:** `GPL-3.0-or-later` ([`LICENSES/GPL-3.0-or-later.txt`](LICENSES/GPL-3.0-or-later.txt))
 
 See [`LICENSE`](LICENSE) and [ADR 0004](docs/adr/0004-licensing.md).

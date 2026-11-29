@@ -1,0 +1,38 @@
+Source: vestara-tools
+Section: admin
+Priority: optional
+Maintainer: Abdul Haadi <haadi.baloch.2004@gmail.com>
+Build-Depends: debhelper-compat (= 13),
+               gcc,
+               libc6-dev,
+               binutils,
+               libewf-dev (>= 20140816-1),
+               python3 (>= 3.11)
+Standards-Version: 4.7.0
+Rules-Requires-Root: no
+Homepage: https://github.com/vestara-os/vestara
+
+Package: vestara-tools
+Architecture: amd64
+Depends: ${shlibs:Depends},
+         ${misc:Depends},
+         python3 (>= 3.11),
+         python3-cryptography,
+         python3-yaml,
+         libewf2 (>= 20140816-1),
+         ewf-tools,
+         fuse3,
+         openssh-client
+Recommends: dmsetup,
+            sleuthkit,
+            sqlite3
+Description: VESTARA OS DFIR toolkit and isolated E01 verification runtime
+ VESTARA OS userspace digital forensics and incident response (DFIR) engine,
+ chain-of-custody manager, mode-separated investigation orchestrator, MITRE
+ ATT&CK correlation engine, and hardened native E01 acquisition/verification
+ runtime.
+ .
+ Installs the private Python source tree under /usr/share/vestara/python/
+ (isolated from /usr/lib/python3/dist-packages/) and the hardened read-only
+ native ELF artifacts (libvestara_ewf_shim.so and vestara_ewf_sandbox_launcher)
+ under /usr/lib/vestara/ with mode 0555.

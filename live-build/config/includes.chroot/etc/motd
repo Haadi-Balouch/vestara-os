@@ -1,12 +1,19 @@
 
 ===============================================================================
-  VESTARA OS -- Digital Forensics & Incident Response Live Environment
+  VESTARA OS v0.2.0 -- Digital Forensics & Incident Response Live Environment
 ===============================================================================
   * Automounting and automatic swap activation are DISABLED (`noswap`).
-  * Designate and verify evidence devices before acquisition:
-      vestara evidence protect /dev/<disk>
-      vestara case init --case-id CASE-001 --examiner "<name>" /cases/CASE-001
+  * IMPORTANT: `/` and `/cases` are volatile RAM OverlayFS until you mount a
+    persistent investigator filesystem at `/cases` and set `VESTARA_KEY_STORE`.
+    `vestara evidence acquire --format e01` refuses volatile destinations by
+    default.
+  * Quick start (run as root / `sudo` for kernel protection & Mode 1 verify):
+      sudo vestara doctor
+      sudo vestara evidence protect /dev/<disk>
+      sudo vestara case init --case-id CASE-001 --examiner "<name>" /cases/CASE-001
+      sudo vestara evidence acquire /cases/CASE-001 /dev/<disk> \
+          --evidence-id EV-001 --label "<desc>" --format e01
+      sudo vestara evidence verify /cases/CASE-001 EV-001
   * Notice: VESTARA's Evidence Device Protection is a software control inside
     the running kernel, NOT a certified hardware write blocker.
 ===============================================================================
-

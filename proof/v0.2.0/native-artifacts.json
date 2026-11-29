@@ -1,0 +1,50 @@
+{
+  "artifacts": {
+    "libvestara_ewf_shim.so": {
+      "dt_needed": [
+        "libewf.so.2",
+        "libc.so.6"
+      ],
+      "expected_mode": "0o555",
+      "exported_symbols": [
+        "vestara_ewf_get_version",
+        "vestara_ewf_reader_stream_logical",
+        "vestara_ewf_writer_abort_and_free",
+        "vestara_ewf_writer_add_acquiry_error",
+        "vestara_ewf_writer_create",
+        "vestara_ewf_writer_finalize_and_close",
+        "vestara_ewf_writer_write_chunk"
+      ],
+      "has_full_relro": true,
+      "has_nx_stack": true,
+      "installed_path": "/usr/lib/vestara/libvestara_ewf_shim.so",
+      "libewf_declares_libbfio": false,
+      "libewf_dt_needed": [
+        "libz.so.1",
+        "libc.so.6"
+      ],
+      "libewf_so_path": "/lib/x86_64-linux-gnu/libewf.so.2",
+      "sha256": "242451c8ba939994534ca33bcb477d9a6aee6180e9453885f393faa16425e2c8",
+      "size_bytes": 30560
+    },
+    "vestara_ewf_sandbox_launcher": {
+      "dt_needed": [
+        "libc.so.6"
+      ],
+      "expected_mode": "0o555",
+      "has_full_relro": true,
+      "has_nx_stack": true,
+      "installed_path": "/usr/lib/vestara/vestara_ewf_sandbox_launcher",
+      "is_pie": true,
+      "sha256": "5f3a04bf6f5f0baa58138b8a9d69db98627ed212d854b8ee59e37f279ebe0658",
+      "size_bytes": 30872
+    }
+  },
+  "build_timestamp_utc": "2026-11-28T08:00:00Z",
+  "libewf2_dpkg_version": "20140816-1+b1",
+  "libewf_dev_dpkg_version": "20140816-1+b1",
+  "package_name": "vestara-tools",
+  "package_version": "0.2.0-1",
+  "schema_version": 1,
+  "trust_qualification": "INTEGRITY_REFERENCE_NOT_INDEPENDENT_TRUST_ANCHOR"
+}
