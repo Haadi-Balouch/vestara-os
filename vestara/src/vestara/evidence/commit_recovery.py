@@ -39,12 +39,19 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from enum import Enum
+import errno
 import json
 import os
 from pathlib import Path
+import re
 import sqlite3
 import stat as stat_mod
 from typing import Any, Callable, Sequence
+
+if os.name == "posix":
+    import fcntl
+else:  # pragma: no cover - Windows host compatibility only
+    fcntl = None  # type: ignore[assignment]
 
 from vestara.common.ed25519 import SigningKeyPair, TrustedKeyStore
 from vestara.common.hashing import canonical_json_bytes, hash_fd
@@ -76,6 +83,7 @@ from vestara.evidence.durability import (
     MarkerFormatError,
     PromotionConflictError,
     UnsafeEvidencePathError,
+    _check_windows_non_symlink_dir,
     cleanup_stale_marker_temps,
     commit_intent_filename,
     compute_evidence_manifest_sha256,
@@ -102,6 +110,7 @@ from vestara.evidence.durability import (
     validate_expected_segments,
     validate_iso_utc,
     validate_safe_segment_filename,
+    verify_evidence_dir_anchor_posix,
     write_atomic_durable_marker,
 )
 
@@ -2446,6 +2455,821 @@ def _assess_db_state_for_candidate(
 # ---------------------------------------------------------------------------
 
 
+_RAW_INCOMPLETE_NONCE_HEX_RE = re.compile(r"^[0-9a-f]{16}$", re.ASCII)
+
+_RAW_VERIFY_CUSTODY_ACTIONS: frozenset[str] = frozenset(
+    {
+        ACTION_VERIFY_PASS,
+        ACTION_VERIFY_PASS_WITH_READ_ERRORS,
+        "EVIDENCE_VERIFY_DB_ONLY_PASS",
+        ACTION_VERIFY_TAMPER_DETECTED,
+    }
+)
+
+
+def _parse_raw_evidence_dir_entry(name: str) -> tuple[str, str] | None:
+    """Parse a raw evidence filename using the strict shared `validate_raw_evidence_id()` grammar.
+
+    Arbitrary or non-conforming filenames return `None` and are never interpreted as valid IDs.
+    Suffixes are matched strictly in longest/most-specific order.
+    """
+    from vestara.evidence.verify import validate_raw_evidence_id
+
+    if "/" in name or "\\" in name or "\x00" in name:
+        return None
+
+    marker = ".raw.incomplete."
+    if marker in name:
+        idx = name.rfind(marker)
+        stem = name[:idx]
+        nonce = name[idx + len(marker) :]
+        if _RAW_INCOMPLETE_NONCE_HEX_RE.fullmatch(nonce):
+            try:
+                eid = validate_raw_evidence_id(stem)
+            except UnsafeEvidencePathError:
+                return None
+            return ("raw_incomplete_nonce", eid)
+        return None
+
+    if name.endswith(".raw.incomplete"):
+        stem = name[: -len(".raw.incomplete")]
+        try:
+            eid = validate_raw_evidence_id(stem)
+        except UnsafeEvidencePathError:
+            return None
+        return ("raw_incomplete_primary", eid)
+
+    if name.endswith(".raw.part"):
+        stem = name[: -len(".raw.part")]
+        try:
+            eid = validate_raw_evidence_id(stem)
+        except UnsafeEvidencePathError:
+            return None
+        return ("raw_part", eid)
+
+    if name.endswith(".raw"):
+        stem = name[: -len(".raw")]
+        try:
+            eid = validate_raw_evidence_id(stem)
+        except UnsafeEvidencePathError:
+            return None
+        return ("raw_final", eid)
+
+    return None
+
+
+def _custody_details_identify_raw(details: dict[str, Any]) -> bool:
+    if details.get("image_format") == "raw":
+        return True
+    s_rel = details.get("staging_relpath")
+    if isinstance(s_rel, str) and s_rel.endswith(".raw.part"):
+        return True
+    s_path = details.get("staging_path")
+    if isinstance(s_path, str) and s_path.replace("\\", "/").endswith(".raw.part"):
+        return True
+    f_rel = details.get("final_relpath")
+    if isinstance(f_rel, str) and f_rel.endswith(".raw"):
+        return True
+    r_rel = details.get("retained_incomplete_relpath")
+    if isinstance(r_rel, str) and ".raw.incomplete" in r_rel:
+        return True
+    return False
+
+
+def _check_raw_entry_is_regular_file(evidence_dir: Path, filename: str) -> tuple[bool, str | None]:
+    """Verify `evidence/<filename>` is a real non-symlink regular file (`O_NOFOLLOW | O_NONBLOCK`)."""
+    if os.name == "posix":
+        case_dir_fd: int | None = None
+        ev_fd: int | None = None
+        fd: int | None = None
+        try:
+            case_dir_fd, ev_fd, _, _ = open_evidence_dir_anchored_posix(evidence_dir)
+            fd = os.open(
+                filename,
+                os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC,
+                dir_fd=ev_fd,
+            )
+            st = os.fstat(fd)
+            if not stat_mod.S_ISREG(st.st_mode):
+                return (False, f"evidence/{filename} is not a regular file")
+            return (True, None)
+        except (UnsafeEvidencePathError, OSError) as exc:
+            return (False, f"evidence/{filename} failed safe regular-file check: {exc}")
+        finally:
+            if fd is not None:
+                os.close(fd)
+            if ev_fd is not None:
+                os.close(ev_fd)
+            if case_dir_fd is not None:
+                os.close(case_dir_fd)
+
+    path = evidence_dir / filename
+    try:
+        st = os.lstat(path)
+    except OSError as exc:
+        return (False, f"evidence/{filename} unreadable: {exc}")
+    if stat_mod.S_ISLNK(st.st_mode) or not stat_mod.S_ISREG(st.st_mode):
+        return (False, f"evidence/{filename} is a symlink or non-regular file")
+    return (True, None)
+
+
+def _stable_read_hash_raw_artifact(
+    evidence_dir: Path,
+    filename: str,
+    *,
+    hash_fd_fn: Callable[[int], Any] | None = None,
+) -> tuple[str, Any, str | None]:
+    """Hash a raw artifact through an open descriptor with pre/post `fstat` stability checks.
+
+    Returns `(status, hashes_or_none, error_reason)` where `status` is one of:
+    - `"OK"`: descriptor was a regular file and pre/post `fstat` + directory-entry identity agreed.
+    - `"UNSAFE"`: symlink, non-regular file, or anchor violation (`RAW_ARTIFACT_UNSAFE_TYPE`).
+    - `"UNSTABLE"`: inode, size, mtime_ns, ctime_ns, nlink, or dir entry changed during hashing
+      (`RAW_ARTIFACT_UNSTABLE_READ`).
+
+    Note: This is a detection mechanism for observably unstable reads or concurrent swaps, not
+    a kernel immutability guarantee against privileged concurrent writers.
+    """
+    hasher = hash_fd_fn if hash_fd_fn is not None else hash_fd
+    if os.name == "posix":
+        case_dir_fd: int | None = None
+        ev_fd: int | None = None
+        fd: int | None = None
+        try:
+            case_dir_fd, ev_fd, leaf_name, ev_st = open_evidence_dir_anchored_posix(evidence_dir)
+            try:
+                fd = os.open(
+                    filename,
+                    os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC,
+                    dir_fd=ev_fd,
+                )
+            except OSError as exc:
+                if exc.errno in (errno.ELOOP, errno.EISDIR, errno.ENXIO, errno.ENOTDIR):
+                    return ("UNSAFE", None, f"Unsafe raw artifact {filename!r}: {exc}")
+                return ("UNSTABLE", None, f"Failed opening raw artifact {filename!r}: {exc}")
+
+            st_before = os.fstat(fd)
+            if not stat_mod.S_ISREG(st_before.st_mode):
+                return ("UNSAFE", None, f"Raw artifact {filename!r} is not a regular file")
+
+            if fcntl is not None:
+                flags = fcntl.fcntl(fd, fcntl.F_GETFL)
+                if flags & os.O_NONBLOCK:
+                    fcntl.fcntl(fd, fcntl.F_SETFL, flags & ~os.O_NONBLOCK)
+
+            actual = hasher(fd)
+            st_after = os.fstat(fd)
+
+            try:
+                verify_evidence_dir_anchor_posix(case_dir_fd, leaf_name, ev_st)
+                l_after = os.lstat(filename, dir_fd=ev_fd)
+            except (UnsafeEvidencePathError, OSError) as exc:
+                return (
+                    "UNSTABLE",
+                    None,
+                    f"Directory anchor or entry changed while hashing {filename!r}: {exc}",
+                )
+
+            if (
+                (st_after.st_dev, st_after.st_ino) != (st_before.st_dev, st_before.st_ino)
+                or int(st_after.st_size) != int(st_before.st_size)
+                or int(st_after.st_size) != int(actual.size_bytes)
+                or st_after.st_mtime_ns != st_before.st_mtime_ns
+                or st_after.st_ctime_ns != st_before.st_ctime_ns
+                or st_after.st_nlink != st_before.st_nlink
+                or not stat_mod.S_ISREG(l_after.st_mode)
+                or (l_after.st_dev, l_after.st_ino) != (st_before.st_dev, st_before.st_ino)
+            ):
+                return (
+                    "UNSTABLE",
+                    None,
+                    f"Concurrent modification detected while hashing evidence/{filename}",
+                )
+            return ("OK", actual, None)
+        except UnsafeEvidencePathError as exc:
+            return ("UNSAFE", None, str(exc))
+        except OSError as exc:
+            return ("UNSTABLE", None, f"I/O error hashing evidence/{filename}: {exc}")
+        finally:
+            if fd is not None:
+                os.close(fd)
+            if ev_fd is not None:
+                os.close(ev_fd)
+            if case_dir_fd is not None:
+                os.close(case_dir_fd)
+
+    # Windows developer-host compatibility path (non-production).
+    fd_win: int | None = None
+    try:
+        _check_windows_non_symlink_dir(evidence_dir)
+        file_path = evidence_dir / filename
+        l_before = os.lstat(file_path)
+        if stat_mod.S_ISLNK(l_before.st_mode) or not stat_mod.S_ISREG(l_before.st_mode):
+            return ("UNSAFE", None, f"Raw artifact {filename!r} is a symlink or non-regular file")
+        fd_win = os.open(file_path, os.O_RDONLY | getattr(os, "O_BINARY", 0))
+        st_before = os.fstat(fd_win)
+        if not stat_mod.S_ISREG(st_before.st_mode):
+            return ("UNSAFE", None, f"Raw artifact {filename!r} is not a regular file")
+        actual = hasher(fd_win)
+        st_after = os.fstat(fd_win)
+        l_after = os.lstat(file_path)
+        if (
+            (st_after.st_dev, st_after.st_ino) != (st_before.st_dev, st_before.st_ino)
+            or int(st_after.st_size) != int(st_before.st_size)
+            or int(st_after.st_size) != int(actual.size_bytes)
+            or st_after.st_mtime_ns != st_before.st_mtime_ns
+            or st_after.st_ctime_ns != st_before.st_ctime_ns
+            or st_after.st_nlink != st_before.st_nlink
+            or stat_mod.S_ISLNK(l_after.st_mode)
+            or not stat_mod.S_ISREG(l_after.st_mode)
+            or (l_after.st_dev, l_after.st_ino) != (st_before.st_dev, st_before.st_ino)
+        ):
+            return (
+                "UNSTABLE",
+                None,
+                f"Concurrent modification detected while hashing evidence/{filename}",
+            )
+        return ("OK", actual, None)
+    except UnsafeEvidencePathError as exc:
+        return ("UNSAFE", None, str(exc))
+    except OSError as exc:
+        return ("UNSTABLE", None, f"I/O error hashing evidence/{filename}: {exc}")
+    finally:
+        if fd_win is not None:
+            os.close(fd_win)
+
+
+def _classify_raw_custody_sequence(custody_rows: Sequence[sqlite3.Row]) -> str:
+    """Classify the exact custody sequence for a raw `evidence_id`.
+
+    Returns one of:
+    - `"EMPTY"`: zero custody rows for this `evidence_id`.
+    - `"OPEN_START"`: strictly `[EVIDENCE_ACQUISITION_STARTED]`.
+    - `"TERMINAL_FAILED"`: strictly `[EVIDENCE_ACQUISITION_STARTED, EVIDENCE_ACQUISITION_FAILED]`.
+    - `"TERMINAL_INTERRUPTED"`: strictly `[EVIDENCE_ACQUISITION_STARTED, EVIDENCE_ACQUISITION_INTERRUPTED]`.
+    - `"COMMITTED_NEW"`: `[STARTED, ACQUIRED, *(EVIDENCE_VERIFY_*)]`.
+    - `"COMMITTED_LEGACY"`: `[ACQUIRED, *(EVIDENCE_VERIFY_*)]`.
+    - `"ANOMALOUS"`: any duplicate, mixed, out-of-order, verification-only (without an
+      acquisition event), or unsupported event (including `EVIDENCE_ACQUIRED_WITH_READ_ERRORS`
+      on raw evidence).
+    """
+    if not custody_rows:
+        return "EMPTY"
+    seqs = [int(r["seq"]) for r in custody_rows]
+    if any(seqs[i] >= seqs[i + 1] for i in range(len(seqs) - 1)):
+        return "ANOMALOUS"
+    actions = [str(r["action"]) for r in custody_rows]
+
+    if actions == [ACTION_ACQUISITION_STARTED]:
+        return "OPEN_START"
+    if actions == [ACTION_ACQUISITION_STARTED, ACTION_FAILED]:
+        return "TERMINAL_FAILED"
+    if actions == [ACTION_ACQUISITION_STARTED, ACTION_INTERRUPTED]:
+        return "TERMINAL_INTERRUPTED"
+    if (
+        len(actions) >= 2
+        and actions[0] == ACTION_ACQUISITION_STARTED
+        and actions[1] == ACTION_ACQUIRED
+        and all(a in _RAW_VERIFY_CUSTODY_ACTIONS for a in actions[2:])
+    ):
+        return "COMMITTED_NEW"
+    if (
+        len(actions) >= 1
+        and actions[0] == ACTION_ACQUIRED
+        and all(a in _RAW_VERIFY_CUSTODY_ACTIONS for a in actions[1:])
+    ):
+        return "COMMITTED_LEGACY"
+    return "ANOMALOUS"
+
+
+def _recover_raw_candidate(
+    *,
+    cdir: Path,
+    ev_dir: Path,
+    db_path: Path,
+    eid: str,
+    raw_entries: list[tuple[str, str]],
+    has_e01_disk_artifacts: bool,
+    db_readable: bool,
+    trusted_key_store: TrustedKeyStore,
+    lock: CaseLifecycleLock,
+    raise_on_inconsistent: bool,
+    busy_timeout_ms: int,
+) -> RecoveryItemResult | None:
+    """Classify one raw recovery candidate under the already-held `CaseLifecycleLock` (R-1..R-9).
+
+    Never acquires a nested lock, never deletes or promotes ambiguous artifacts, and returns
+    `None` only for clean committed or migrated legacy raw evidence (R-9).
+    """
+    lock.assert_held_for(cdir)
+
+    raw_relpaths = tuple(sorted(f"evidence/{fname}" for _, fname in raw_entries))
+    quarantine_relpaths = tuple(
+        sorted(
+            f"evidence/{fname}"
+            for kind, fname in raw_entries
+            if kind in ("raw_incomplete_primary", "raw_incomplete_nonce")
+        )
+    )
+
+    def _emit_indeterminate(
+        reason: str,
+        *,
+        error_code: str,
+        inconsistent: bool = False,
+    ) -> RecoveryItemResult:
+        if raise_on_inconsistent and inconsistent:
+            raise InconsistentRecoveryStateError(f"[{eid}] {reason}")
+        return RecoveryItemResult(
+            evidence_id=eid,
+            outcome=CommitOutcome.INDETERMINATE,
+            action=RecoveryAction.PRESERVED_INDETERMINATE,
+            reason=reason,
+            error_code=error_code,
+            error_type="InconsistentRecoveryStateError" if inconsistent else None,
+            quarantined_relpaths=quarantine_relpaths or raw_relpaths,
+        )
+
+    # Precedence 1 (R-8): Unsafe artifact type or unreadable DB -> fail closed.
+    for _, fname in raw_entries:
+        ok, err = _check_raw_entry_is_regular_file(ev_dir, fname)
+        if not ok:
+            return _emit_indeterminate(
+                err or f"Unsafe raw artifact: evidence/{fname}",
+                error_code="RAW_ARTIFACT_UNSAFE_TYPE",
+            )
+
+    if not db_readable:
+        return _emit_indeterminate(
+            "Case database is unavailable/unreadable; preserving raw artifacts untouched",
+            error_code="DB_UNAVAILABLE",
+        )
+
+    try:
+        conn = _open_readonly_connection(db_path, busy_timeout_ms=busy_timeout_ms)
+    except Exception as exc:
+        return _emit_indeterminate(
+            f"Case database unavailable: {exc}",
+            error_code="DB_UNAVAILABLE",
+        )
+
+    try:
+        try:
+            item_row = conn.execute(
+                "SELECT * FROM evidence_items WHERE evidence_id = ?",
+                (eid,),
+            ).fetchone()
+            seg_rows = conn.execute(
+                "SELECT * FROM evidence_segments WHERE evidence_id = ? ORDER BY segment_index ASC",
+                (eid,),
+            ).fetchall()
+            custody_rows = conn.execute(
+                "SELECT * FROM custody_journal WHERE evidence_id = ? ORDER BY seq ASC",
+                (eid,),
+            ).fetchall()
+        except sqlite3.Error as exc:
+            return _emit_indeterminate(
+                f"SQLite read error inspecting raw candidate: {exc}",
+                error_code="DB_UNAVAILABLE",
+            )
+
+        # Precedence 2 (R-5): Cross-format conflict, multiple raw artifacts, or anomalous custody.
+        if has_e01_disk_artifacts:
+            return _emit_indeterminate(
+                f"Cross-format artifact conflict: both E01 and raw artifacts exist for {eid!r}",
+                error_code="RAW_CONFLICTING_ARTIFACTS",
+                inconsistent=True,
+            )
+        if item_row is not None and str(item_row["image_format"]) != "raw":
+            return _emit_indeterminate(
+                f"Cross-format DB conflict: evidence_items.image_format={item_row['image_format']!r} "
+                f"conflicts with raw artifacts for {eid!r}",
+                error_code="RAW_CONFLICTING_ARTIFACTS",
+                inconsistent=True,
+            )
+        if len(raw_entries) > 1:
+            return _emit_indeterminate(
+                f"Multiple conflicting raw artifacts present on disk for {eid!r}: {list(raw_relpaths)}",
+                error_code="RAW_CONFLICTING_ARTIFACTS",
+                inconsistent=True,
+            )
+
+        seq_kind = _classify_raw_custody_sequence(custody_rows)
+        if seq_kind == "ANOMALOUS":
+            return _emit_indeterminate(
+                f"Anomalous custody event sequence for raw evidence {eid!r}: "
+                f"{[str(r['action']) for r in custody_rows]}",
+                error_code="RAW_ANOMALOUS_CUSTODY_SEQUENCE",
+                inconsistent=True,
+            )
+
+        is_committed_item = (
+            item_row is not None
+            and str(item_row["image_format"]) == "raw"
+            and str(item_row["verification_status"]) != "INCOMPLETE_FAILED"
+        )
+        single_kind = raw_entries[0][0] if len(raw_entries) == 1 else None
+        single_name = raw_entries[0][1] if len(raw_entries) == 1 else None
+
+        if is_committed_item and single_kind in (
+            "raw_part",
+            "raw_incomplete_primary",
+            "raw_incomplete_nonce",
+        ):
+            return _emit_indeterminate(
+                f"Committed raw evidence row conflicts with staging/quarantine artifact evidence/{single_name}",
+                error_code="RAW_CONFLICTING_ARTIFACTS",
+                inconsistent=True,
+            )
+
+        # Precedence 3 (R-1..R-4): Open raw acquisition or orphaned single raw artifact without terminal DB record.
+        if seq_kind == "OPEN_START":
+            if item_row is not None or seg_rows:
+                return _emit_indeterminate(
+                    f"Open raw EVIDENCE_ACQUISITION_STARTED conflicts with existing DB item/segment rows for {eid!r}",
+                    error_code="RAW_CONFLICTING_ARTIFACTS",
+                    inconsistent=True,
+                )
+            if single_kind is None:
+                return _emit_indeterminate(
+                    "Open raw EVIDENCE_ACQUISITION_STARTED with no raw artifacts on disk; preserved untouched",
+                    error_code="RAW_OPEN_START_NO_ARTIFACT",
+                )
+            if single_kind == "raw_part":
+                return _emit_indeterminate(
+                    f"Interrupted raw acquisition staging file evidence/{single_name}; preserved untouched",
+                    error_code="RAW_INTERRUPTED_STAGING_PART",
+                )
+            if single_kind == "raw_final":
+                return _emit_indeterminate(
+                    f"Promoted raw evidence file evidence/{single_name} without committed DB record; preserved untouched",
+                    error_code="RAW_PROMOTED_UNCOMMITTED",
+                )
+            return _emit_indeterminate(
+                f"Quarantined raw file evidence/{single_name} without terminal failure DB record; preserved untouched",
+                error_code="RAW_QUARANTINE_UNCOMMITTED",
+            )
+
+        if seq_kind == "EMPTY" and item_row is None and not seg_rows:
+            if single_kind == "raw_part":
+                return _emit_indeterminate(
+                    f"Orphan raw staging file evidence/{single_name} without DB/custody record; preserved untouched",
+                    error_code="RAW_INTERRUPTED_STAGING_PART",
+                )
+            if single_kind == "raw_final":
+                return _emit_indeterminate(
+                    f"Uncommitted raw file evidence/{single_name} without DB/custody record; preserved untouched",
+                    error_code="RAW_PROMOTED_UNCOMMITTED",
+                )
+            if single_kind in ("raw_incomplete_primary", "raw_incomplete_nonce"):
+                return _emit_indeterminate(
+                    f"Orphan raw quarantine file evidence/{single_name} without terminal DB record; preserved untouched",
+                    error_code="RAW_QUARANTINE_UNCOMMITTED",
+                )
+
+        def _verify_trusted_chain_and_parse_details(
+            rows: Sequence[sqlite3.Row],
+        ) -> tuple[bool, list[dict[str, Any]], str | None]:
+            custody = CustodyChain(conn)
+            vres = custody.verify_chain(trust_store=trusted_key_store)
+            if not vres.valid or vres.status != STATUS_VALID_AND_TRUSTED or not vres.trusted_signer:
+                return (
+                    False,
+                    [],
+                    f"Custody chain untrusted or invalid ({vres.status})",
+                )
+            parsed_details: list[dict[str, Any]] = []
+            for r in rows:
+                try:
+                    validate_iso_utc(r["timestamp"], field_name="custody_journal.timestamp")
+                    d_obj = parse_strict_json(r["details_json"], field_name="custody.details_json")
+                    if not isinstance(d_obj, dict):
+                        raise MarkerFormatError("custody details_json must be a JSON object")
+                    parsed_details.append(d_obj)
+                except MarkerFormatError as exc:
+                    return (False, [], f"Invalid custody timestamp or details_json: {exc}")
+            return (True, parsed_details, None)
+
+        # Precedence 4 (R-6 / R-7): Terminal raw failure (`EVIDENCE_ACQUISITION_FAILED`).
+        if seq_kind == "TERMINAL_FAILED":
+            ok_chain, parsed_list, chain_err = _verify_trusted_chain_and_parse_details(custody_rows)
+            if not ok_chain:
+                return _emit_indeterminate(
+                    f"Terminal raw failure custody verification failed: {chain_err}",
+                    error_code="RAW_TERMINAL_FAILURE_MISMATCH",
+                    inconsistent=True,
+                )
+            fail_details = parsed_list[1]
+            if seg_rows:
+                return _emit_indeterminate(
+                    "Terminal raw failure has unexpected evidence_segments rows",
+                    error_code="RAW_TERMINAL_FAILURE_MISMATCH",
+                    inconsistent=True,
+                )
+            if fail_details.get("image_format") != "raw":
+                return _emit_indeterminate(
+                    "Terminal raw failure custody details missing image_format='raw'",
+                    error_code="RAW_TERMINAL_FAILURE_MISMATCH",
+                    inconsistent=True,
+                )
+
+            # R-6(b): Zero-artifact terminal Step 10 failure (single exact representation).
+            if single_kind is None:
+                if item_row is not None:
+                    return _emit_indeterminate(
+                        "Zero-artifact terminal raw failure unexpectedly has an evidence_items row (missing recorded file?)",
+                        error_code="RAW_TERMINAL_FAILURE_MISMATCH",
+                        inconsistent=True,
+                    )
+                if not (
+                    "retained_incomplete_path" in fail_details
+                    and fail_details["retained_incomplete_path"] is None
+                    and "retained_incomplete_relpath" in fail_details
+                    and fail_details["retained_incomplete_relpath"] is None
+                    and "retained_size_bytes" in fail_details
+                    and is_strict_int(fail_details["retained_size_bytes"])
+                    and fail_details["retained_size_bytes"] == 0
+                    and "retained_sha256" in fail_details
+                    and fail_details["retained_sha256"] is None
+                    and "retained_blake2b" in fail_details
+                    and fail_details["retained_blake2b"] is None
+                ):
+                    return _emit_indeterminate(
+                        "Zero-artifact terminal raw failure custody details do not match exact zero-byte schema",
+                        error_code="RAW_TERMINAL_FAILURE_MISMATCH",
+                        inconsistent=True,
+                    )
+                return RecoveryItemResult(
+                    evidence_id=eid,
+                    outcome=CommitOutcome.NOT_COMMITTED,
+                    action=RecoveryAction.NO_ACTION_NEEDED,
+                    reason="Verified terminal zero-artifact raw EVIDENCE_ACQUISITION_FAILED state",
+                )
+
+            # R-6(a): Retained partial artifact terminal Step 10 failure.
+            if single_kind not in ("raw_incomplete_primary", "raw_incomplete_nonce") or single_name is None:
+                return _emit_indeterminate(
+                    f"Terminal raw failure conflicts with non-quarantine artifact evidence/{single_name}",
+                    error_code="RAW_TERMINAL_FAILURE_MISMATCH",
+                    inconsistent=True,
+                )
+            if item_row is None:
+                return _emit_indeterminate(
+                    f"Terminal raw failure has on-disk evidence/{single_name} without INCOMPLETE_FAILED DB row",
+                    error_code="RAW_TERMINAL_FAILURE_MISMATCH",
+                    inconsistent=True,
+                )
+            expected_rel = f"evidence/{single_name}"
+            try:
+                validate_iso_utc(item_row["acquired_at"], field_name="evidence_items.acquired_at")
+            except MarkerFormatError as exc:
+                return _emit_indeterminate(
+                    f"Invalid acquired_at timestamp on INCOMPLETE_FAILED row: {exc}",
+                    error_code="RAW_TERMINAL_FAILURE_MISMATCH",
+                    inconsistent=True,
+                )
+            item_size = item_row["size_bytes"]
+            item_sha = str(item_row["sha256"])
+            item_b2b = str(item_row["blake2b"])
+            if not (
+                str(item_row["image_format"]) == "raw"
+                and str(item_row["verification_status"]) == "INCOMPLETE_FAILED"
+                and str(item_row["read_error_assurance"]) == "INCOMPLETE_OR_FAILED"
+                and is_strict_int(item_row["segment_count"])
+                and item_row["segment_count"] == 0
+                and is_strict_int(item_size)
+                and item_size > 0
+                and is_hex64(item_sha)
+                and is_hex64(item_b2b)
+                and str(item_row["container_relpath"]) == expected_rel
+            ):
+                return _emit_indeterminate(
+                    "Terminal raw failure DB row violates INCOMPLETE_FAILED raw schema/identity invariants",
+                    error_code="RAW_TERMINAL_FAILURE_MISMATCH",
+                    inconsistent=True,
+                )
+            if not (
+                fail_details.get("retained_incomplete_relpath") == expected_rel
+                and isinstance(fail_details.get("retained_incomplete_path"), str)
+                and bool(fail_details["retained_incomplete_path"])
+                and is_strict_int(fail_details.get("retained_size_bytes"))
+                and fail_details["retained_size_bytes"] == item_size
+                and fail_details.get("retained_sha256") == item_sha
+                and fail_details.get("retained_blake2b") == item_b2b
+            ):
+                return _emit_indeterminate(
+                    "Signed EVIDENCE_ACQUISITION_FAILED custody details missing or inconsistent with DB/file identity",
+                    error_code="RAW_TERMINAL_FAILURE_MISMATCH",
+                    inconsistent=True,
+                )
+
+            read_status, actual, read_err = _stable_read_hash_raw_artifact(ev_dir, single_name)
+            if read_status == "UNSAFE":
+                return _emit_indeterminate(
+                    read_err or f"Unsafe raw artifact evidence/{single_name}",
+                    error_code="RAW_ARTIFACT_UNSAFE_TYPE",
+                )
+            if read_status == "UNSTABLE":
+                return _emit_indeterminate(
+                    read_err or f"Unstable read hashing evidence/{single_name}",
+                    error_code="RAW_ARTIFACT_UNSTABLE_READ",
+                )
+            if (
+                actual.size_bytes != item_size
+                or actual.sha256 != item_sha
+                or actual.blake2b != item_b2b
+            ):
+                return _emit_indeterminate(
+                    f"Quarantined raw artifact evidence/{single_name} digest/size disagrees with DB and signed custody",
+                    error_code="RAW_TERMINAL_FAILURE_MISMATCH",
+                    inconsistent=True,
+                )
+            return RecoveryItemResult(
+                evidence_id=eid,
+                outcome=CommitOutcome.NOT_COMMITTED,
+                action=RecoveryAction.NO_ACTION_NEEDED,
+                reason=f"Verified terminal raw EVIDENCE_ACQUISITION_FAILED state for {expected_rel}; preserved untouched",
+                quarantined_relpaths=(expected_rel,),
+            )
+
+        # Precedence 5 (R-6b / R-7b): Terminal raw interruption (`EVIDENCE_ACQUISITION_INTERRUPTED`).
+        if seq_kind == "TERMINAL_INTERRUPTED":
+            ok_chain, parsed_list, chain_err = _verify_trusted_chain_and_parse_details(custody_rows)
+            if not ok_chain:
+                return _emit_indeterminate(
+                    f"Terminal raw interruption custody verification failed: {chain_err}",
+                    error_code="RAW_TERMINAL_INTERRUPTION_MISMATCH",
+                    inconsistent=True,
+                )
+            int_details = parsed_list[1]
+            if seg_rows:
+                return _emit_indeterminate(
+                    "Terminal raw interruption has unexpected evidence_segments rows",
+                    error_code="RAW_TERMINAL_INTERRUPTION_MISMATCH",
+                    inconsistent=True,
+                )
+            if int_details.get("image_format") != "raw":
+                return _emit_indeterminate(
+                    "Terminal raw interruption custody details missing image_format='raw'",
+                    error_code="RAW_TERMINAL_INTERRUPTION_MISMATCH",
+                    inconsistent=True,
+                )
+            if item_row is None:
+                return _emit_indeterminate(
+                    "Terminal raw interruption missing required INCOMPLETE_FAILED evidence_items row",
+                    error_code="RAW_TERMINAL_INTERRUPTION_MISMATCH",
+                    inconsistent=True,
+                )
+            try:
+                validate_iso_utc(item_row["acquired_at"], field_name="evidence_items.acquired_at")
+            except MarkerFormatError as exc:
+                return _emit_indeterminate(
+                    f"Invalid acquired_at timestamp on interrupted INCOMPLETE_FAILED row: {exc}",
+                    error_code="RAW_TERMINAL_INTERRUPTION_MISMATCH",
+                    inconsistent=True,
+                )
+
+            # R-6b(b): Zero-artifact terminal raw interruption (exact Revision 5 specification).
+            if single_kind is None:
+                db_ok = (
+                    str(item_row["image_format"]) == "raw"
+                    and str(item_row["verification_status"]) == "INCOMPLETE_FAILED"
+                    and str(item_row["read_error_assurance"]) == "INCOMPLETE_OR_FAILED"
+                    and is_strict_int(item_row["size_bytes"])
+                    and item_row["size_bytes"] == 0
+                    and is_strict_int(item_row["total_container_bytes"])
+                    and item_row["total_container_bytes"] == 0
+                    and is_strict_int(item_row["segment_count"])
+                    and item_row["segment_count"] == 0
+                    and str(item_row["sha256"]) == ""
+                    and str(item_row["blake2b"]) == ""
+                    and str(item_row["acquired_stream_sha256"]) == ""
+                    and str(item_row["acquired_stream_blake2b"]) == ""
+                    and item_row["source_stream_sha256"] is None
+                    and item_row["source_stream_blake2b"] is None
+                    and str(item_row["image_path"]) == ""
+                    and str(item_row["container_relpath"]) == ""
+                    and item_row["verified_at"] is None
+                )
+                details_ok = (
+                    "disk_artifact_present" in int_details
+                    and int_details["disk_artifact_present"] is False
+                    and "retained_incomplete_relpath" in int_details
+                    and int_details["retained_incomplete_relpath"] is None
+                    and "retained_incomplete_path" in int_details
+                    and int_details["retained_incomplete_path"] is None
+                    and "retained_size_bytes" in int_details
+                    and is_strict_int(int_details["retained_size_bytes"])
+                    and int_details["retained_size_bytes"] == 0
+                    and "retained_sha256" in int_details
+                    and int_details["retained_sha256"] is None
+                    and "retained_blake2b" in int_details
+                    and int_details["retained_blake2b"] is None
+                )
+                if not (db_ok and details_ok):
+                    return _emit_indeterminate(
+                        "Zero-artifact terminal raw interruption violates exact R-6b(b) DB or signed custody schema",
+                        error_code="RAW_TERMINAL_INTERRUPTION_MISMATCH",
+                        inconsistent=True,
+                    )
+                return RecoveryItemResult(
+                    evidence_id=eid,
+                    outcome=CommitOutcome.NOT_COMMITTED,
+                    action=RecoveryAction.NO_ACTION_NEEDED,
+                    reason="Verified terminal zero-artifact raw EVIDENCE_ACQUISITION_INTERRUPTED state; preserved untouched",
+                )
+
+            # R-6b(a): Retained partial artifact terminal raw interruption.
+            if single_kind not in ("raw_incomplete_primary", "raw_incomplete_nonce") or single_name is None:
+                return _emit_indeterminate(
+                    f"Terminal raw interruption conflicts with non-quarantine artifact evidence/{single_name}",
+                    error_code="RAW_TERMINAL_INTERRUPTION_MISMATCH",
+                    inconsistent=True,
+                )
+            expected_rel = f"evidence/{single_name}"
+            item_size = item_row["size_bytes"]
+            item_sha = str(item_row["sha256"])
+            item_b2b = str(item_row["blake2b"])
+            if not (
+                str(item_row["image_format"]) == "raw"
+                and str(item_row["verification_status"]) == "INCOMPLETE_FAILED"
+                and str(item_row["read_error_assurance"]) == "INCOMPLETE_OR_FAILED"
+                and is_strict_int(item_row["segment_count"])
+                and item_row["segment_count"] == 0
+                and is_strict_int(item_size)
+                and item_size > 0
+                and is_hex64(item_sha)
+                and is_hex64(item_b2b)
+                and str(item_row["container_relpath"]) == expected_rel
+            ):
+                return _emit_indeterminate(
+                    "Terminal raw interruption DB row violates INCOMPLETE_FAILED raw schema/identity invariants",
+                    error_code="RAW_TERMINAL_INTERRUPTION_MISMATCH",
+                    inconsistent=True,
+                )
+            if not (
+                int_details.get("retained_incomplete_relpath") == expected_rel
+                and is_strict_int(int_details.get("retained_size_bytes"))
+                and int_details["retained_size_bytes"] == item_size
+                and int_details.get("retained_sha256") == item_sha
+                and int_details.get("retained_blake2b") == item_b2b
+            ):
+                return _emit_indeterminate(
+                    "Signed EVIDENCE_ACQUISITION_INTERRUPTED details missing or inconsistent with DB/file identity",
+                    error_code="RAW_TERMINAL_INTERRUPTION_MISMATCH",
+                    inconsistent=True,
+                )
+
+            read_status, actual, read_err = _stable_read_hash_raw_artifact(ev_dir, single_name)
+            if read_status == "UNSAFE":
+                return _emit_indeterminate(
+                    read_err or f"Unsafe raw artifact evidence/{single_name}",
+                    error_code="RAW_ARTIFACT_UNSAFE_TYPE",
+                )
+            if read_status == "UNSTABLE":
+                return _emit_indeterminate(
+                    read_err or f"Unstable read hashing evidence/{single_name}",
+                    error_code="RAW_ARTIFACT_UNSTABLE_READ",
+                )
+            if (
+                actual.size_bytes != item_size
+                or actual.sha256 != item_sha
+                or actual.blake2b != item_b2b
+            ):
+                return _emit_indeterminate(
+                    f"Interrupted raw artifact evidence/{single_name} digest/size disagrees with DB and signed custody",
+                    error_code="RAW_TERMINAL_INTERRUPTION_MISMATCH",
+                    inconsistent=True,
+                )
+            return RecoveryItemResult(
+                evidence_id=eid,
+                outcome=CommitOutcome.NOT_COMMITTED,
+                action=RecoveryAction.NO_ACTION_NEEDED,
+                reason=f"Verified terminal raw EVIDENCE_ACQUISITION_INTERRUPTED state for {expected_rel}; preserved untouched",
+                quarantined_relpaths=(expected_rel,),
+            )
+
+        # Precedence 6 (R-9): Clean committed or migrated legacy raw evidence -> leave untouched.
+        if (
+            is_committed_item
+            and seq_kind in ("COMMITTED_NEW", "COMMITTED_LEGACY", "EMPTY")
+            and single_kind in (None, "raw_final")
+        ):
+            return None
+
+        # Catch-all fail-closed for any remaining inconsistent raw DB/custody/artifact state
+        # (e.g., INCOMPLETE_FAILED raw row with EMPTY custody, or COMMITTED custody with no DB row).
+        return _emit_indeterminate(
+            f"Inconsistent raw recovery state (seq={seq_kind}, db_status="
+            f"{item_row['verification_status'] if item_row is not None else None!r}, "
+            f"artifacts={list(raw_relpaths)})",
+            error_code="RAW_TERMINAL_FAILURE_MISMATCH",
+            inconsistent=True,
+        )
+    finally:
+        conn.close()
+
+
 def _check_dir_entry_is_real_dir(evidence_dir: Path, dirname: str) -> tuple[bool, str | None]:
     """Verify `evidence/<dirname>` is a real non-symlink directory (`O_NOFOLLOW`)."""
     if os.name == "posix":
@@ -2529,8 +3353,10 @@ def recover_interrupted_acquisitions(
         if pre_entries is not None:
             cleaned_temps = cleanup_stale_marker_temps(ev_dir, lock=lock, fsync_fn=fsync_fn)
 
-        # Build disk inventory from Sources 1-6.
+        # Build disk inventory from Sources 1-6 (E01) plus raw-artifact scan under lock.
         disk_inventory: dict[str, dict[str, Any]] = {}
+        raw_disk_entries: dict[str, list[tuple[str, str]]] = {}
+        raw_candidate_eids: set[str] = set()
 
         def _ensure_inv(eid: str) -> dict[str, Any]:
             if eid not in disk_inventory:
@@ -2549,54 +3375,106 @@ def recover_interrupted_acquisitions(
         if ev_entries is not None:
             for name in ev_entries:
                 parsed = parse_evidence_dir_entry(name)
-                if parsed is None:
+                if parsed is not None:
+                    kind, eid = parsed
+                    if kind == "marker_temp":
+                        continue
+                    inv = _ensure_inv(eid)
+                    if kind == "staging":
+                        inv["staging"] = True
+                        ok, err = _check_dir_entry_is_real_dir(ev_dir, name)
+                        if not ok:
+                            inv["dir_anomalies"].append(err)
+                    elif kind == "final":
+                        inv["final"] = True
+                        ok, err = _check_dir_entry_is_real_dir(ev_dir, name)
+                        if not ok:
+                            inv["dir_anomalies"].append(err)
+                    elif kind in ("quarantine_primary", "quarantine_nonce"):
+                        inv["quarantine_dirs"].append(f"evidence/{name}")
+                        ok, err = _check_dir_entry_is_real_dir(ev_dir, name)
+                        if not ok:
+                            inv["dir_anomalies"].append(err)
+                    elif kind == "commit_intent":
+                        inv["has_intent"] = True
+                    elif kind == "indeterminate":
+                        inv["has_indet"] = True
+                    elif kind == "pending_db_record":
+                        inv["has_pending"] = True
                     continue
-                kind, eid = parsed
-                if kind == "marker_temp":
-                    continue
-                inv = _ensure_inv(eid)
-                if kind == "staging":
-                    inv["staging"] = True
-                    ok, err = _check_dir_entry_is_real_dir(ev_dir, name)
-                    if not ok:
-                        inv["dir_anomalies"].append(err)
-                elif kind == "final":
-                    inv["final"] = True
-                    ok, err = _check_dir_entry_is_real_dir(ev_dir, name)
-                    if not ok:
-                        inv["dir_anomalies"].append(err)
-                elif kind in ("quarantine_primary", "quarantine_nonce"):
-                    inv["quarantine_dirs"].append(f"evidence/{name}")
-                    ok, err = _check_dir_entry_is_real_dir(ev_dir, name)
-                    if not ok:
-                        inv["dir_anomalies"].append(err)
-                elif kind == "commit_intent":
-                    inv["has_intent"] = True
-                elif kind == "indeterminate":
-                    inv["has_indet"] = True
-                elif kind == "pending_db_record":
-                    inv["has_pending"] = True
 
-        # Source 7: Open EVIDENCE_ACQUISITION_STARTED entries in case.sqlite.
+                raw_parsed = _parse_raw_evidence_dir_entry(name)
+                if raw_parsed is not None:
+                    raw_kind, raw_eid = raw_parsed
+                    raw_disk_entries.setdefault(raw_eid, []).append((raw_kind, name))
+                    raw_candidate_eids.add(raw_eid)
+
+        # Source 7: Open EVIDENCE_ACQUISITION_STARTED entries + raw DB/custody candidates in case.sqlite.
         db_readable = True
         try:
             ro_conn = _open_readonly_connection(db_path, busy_timeout_ms=busy_timeout_ms)
             try:
-                started_rows = ro_conn.execute(
-                    """
-                    SELECT DISTINCT evidence_id
-                    FROM custody_journal
-                    WHERE action = ? AND evidence_id IS NOT NULL
-                    ORDER BY evidence_id ASC
-                    """,
-                    (ACTION_ACQUISITION_STARTED,),
-                ).fetchall()
-                for row in started_rows:
-                    raw_eid = row["evidence_id"]
+                from vestara.evidence.verify import validate_raw_evidence_id
+
+                # Discover raw-associated DB/custody candidates (e.g., R-1 open raw start with 0 files,
+                # R-6(b) / R-6b(b) zero-artifact terminal raw failures/interruptions, R-7 / R-7b missing
+                # recorded files, and R-5 anomalous custody sequences on raw evidence).
+                raw_db_item_eids: set[str] = set()
+                for item_r in ro_conn.execute(
+                    "SELECT evidence_id, verification_status FROM evidence_items WHERE image_format = 'raw'"
+                ).fetchall():
+                    try:
+                        r_eid = validate_raw_evidence_id(item_r["evidence_id"])
+                    except UnsafeEvidencePathError:
+                        continue
+                    raw_db_item_eids.add(r_eid)
+                    if str(item_r["verification_status"]) == "INCOMPLETE_FAILED":
+                        raw_candidate_eids.add(r_eid)
+
+                custody_eids = [
+                    row["evidence_id"]
+                    for row in ro_conn.execute(
+                        "SELECT DISTINCT evidence_id FROM custody_journal WHERE evidence_id IS NOT NULL ORDER BY evidence_id ASC"
+                    ).fetchall()
+                ]
+                for raw_eid in custody_eids:
                     try:
                         eid = validate_evidence_id(raw_eid)
                     except UnsafeEvidencePathError:
                         continue
+                    c_rows = ro_conn.execute(
+                        "SELECT seq, action, details_json FROM custody_journal WHERE evidence_id = ? ORDER BY seq ASC",
+                        (eid,),
+                    ).fetchall()
+                    is_raw_identified = eid in raw_db_item_eids or eid in raw_disk_entries
+                    if not is_raw_identified:
+                        for cr in c_rows:
+                            try:
+                                d_obj = parse_strict_json(
+                                    cr["details_json"], field_name="custody.details_json"
+                                )
+                            except MarkerFormatError:
+                                continue
+                            if isinstance(d_obj, dict) and _custody_details_identify_raw(d_obj):
+                                is_raw_identified = True
+                                break
+
+                    if is_raw_identified:
+                        try:
+                            validate_raw_evidence_id(eid)
+                        except UnsafeEvidencePathError:
+                            continue
+                        seq_kind = _classify_raw_custody_sequence(c_rows)
+                        if seq_kind in (
+                            "OPEN_START",
+                            "TERMINAL_FAILED",
+                            "TERMINAL_INTERRUPTED",
+                            "ANOMALOUS",
+                        ):
+                            raw_candidate_eids.add(eid)
+                        continue
+
+                    # Pure E01 candidate (unmodified Source 7 open-start discovery).
                     if _has_open_start_entry(ro_conn, eid):
                         _ensure_inv(eid)
             finally:
@@ -2605,7 +3483,25 @@ def recover_interrupted_acquisitions(
             db_readable = False
 
         results: list[RecoveryItemResult] = []
-        for eid in sorted(disk_inventory.keys()):
+        for eid in sorted(set(disk_inventory.keys()) | raw_candidate_eids):
+            if eid in raw_candidate_eids:
+                raw_res = _recover_raw_candidate(
+                    cdir=cdir,
+                    ev_dir=ev_dir,
+                    db_path=db_path,
+                    eid=eid,
+                    raw_entries=sorted(raw_disk_entries.get(eid, [])),
+                    has_e01_disk_artifacts=(eid in disk_inventory),
+                    db_readable=db_readable,
+                    trusted_key_store=trusted_key_store,
+                    lock=lock,
+                    raise_on_inconsistent=raise_on_inconsistent,
+                    busy_timeout_ms=busy_timeout_ms,
+                )
+                if raw_res is not None:
+                    results.append(raw_res)
+                continue
+
             inv = disk_inventory[eid]
             qdirs: list[str] = sorted(inv["quarantine_dirs"])
             has_staging: bool = inv["staging"]

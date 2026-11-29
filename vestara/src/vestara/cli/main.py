@@ -21,6 +21,7 @@ from vestara.evidence.commit_recovery import (
     recover_interrupted_acquisitions,
 )
 from vestara.evidence.custody import CustodyChain
+from vestara.evidence.durability import CaseLockError, UnsafeEvidencePathError
 from vestara.evidence.e01_acquire import (
     AcquisitionNotCommittedError,
     DEFAULT_SEGMENT_BYTES,
@@ -40,7 +41,11 @@ from vestara.evidence.protection import (
     check_device_protection,
     designate_device_protected,
 )
-from vestara.evidence.verify import acquire_into_case, verify_evidence_image
+from vestara.evidence.verify import (
+    RawAcquisitionInputError,
+    acquire_into_case,
+    verify_evidence_image,
+)
 from vestara.orchestrator.collectors.live_ssh.collector import LiveSshCollector
 from vestara.orchestrator.playbook import load_playbook
 from vestara.orchestrator.runner import PlaybookRunner
@@ -583,15 +588,22 @@ def main(argv: list[str] | None = None) -> int:
                         return 2
                     ws = CaseWorkspace(args.case_dir)
                     actor = args.actor or ws.load_metadata().examiner
-                    rec = acquire_into_case(
-                        workspace=ws,
-                        source_path=args.source,
-                        evidence_id=args.evidence_id,
-                        label=args.label,
-                        actor=actor,
-                        require_block_protection=args.require_block_protection,
-                        sysfs_root=Path(args.sysfs_root),
-                    )
+                    try:
+                        rec = acquire_into_case(
+                            workspace=ws,
+                            source_path=args.source,
+                            evidence_id=args.evidence_id,
+                            label=args.label,
+                            actor=actor,
+                            require_block_protection=args.require_block_protection,
+                            sysfs_root=Path(args.sysfs_root),
+                        )
+                    except (UnsafeEvidencePathError, RawAcquisitionInputError) as exc:
+                        print(f"ARGUMENT ERROR: {exc}", file=sys.stderr)
+                        return 2
+                    except CaseLockError as exc:
+                        print(f"CASE LOCKED: {exc}", file=sys.stderr)
+                        return 1
                     _print_json(rec.to_dict())
                     return 0
 
@@ -684,9 +696,12 @@ def main(argv: list[str] | None = None) -> int:
                         expected_shim_sha256=args.expected_shim_sha256,
                         verify_scratch_dir=args.verify_scratch_dir,
                     )
-                except ValueError as exc:
+                except (UnsafeEvidencePathError, RawAcquisitionInputError) as exc:
                     print(f"ARGUMENT ERROR: {exc}", file=sys.stderr)
                     return 2
+                except CaseLockError as exc:
+                    print(f"CASE LOCKED: {exc}", file=sys.stderr)
+                    return 1
                 _print_json(report.to_dict())
                 if isinstance(report, E01VerificationReport):
                     return report.exit_code

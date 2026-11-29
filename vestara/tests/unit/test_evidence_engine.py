@@ -297,13 +297,27 @@ class TestCaseCustodyVerifyAndManifest(unittest.TestCase):
             self.assertFalse(bad_report.passed)
             self.assertEqual(len(bad_report.mismatches), 2)  # sha256 + blake2b
 
-            # Verify custody journal hash links and Ed25519 checkpoints
+            # Verify custody journal hash links and Ed25519 checkpoints (all 5 entries checkpointed)
             with ws.connect() as conn:
                 chain = CustodyChain(conn)
                 c_res = chain.verify_chain()
                 self.assertTrue(c_res.valid)
                 self.assertEqual(c_res.entries_checked, 5)
-                self.assertEqual(c_res.checkpoints_checked, 4)
+                self.assertEqual(c_res.checkpoints_checked, 5)
+                self.assertEqual(c_res.uncheckpointed_tail_count, 0)
+                entries = chain.list_entries()
+                self.assertEqual(
+                    [e.action for e in entries],
+                    [
+                        "CASE_INIT",
+                        "EVIDENCE_ACQUISITION_STARTED",
+                        "EVIDENCE_ACQUIRED",
+                        "EVIDENCE_VERIFY_PASS",
+                        "EVIDENCE_VERIFY_TAMPER_DETECTED",
+                    ],
+                )
+                checkpoints = chain.list_checkpoints()
+                self.assertEqual([cp.up_to_seq for cp in checkpoints], [1, 2, 3, 4, 5])
 
             # Export signed manifest and verify offline
             manifest_path = ws.exports_dir / "manifest.json"
@@ -405,6 +419,482 @@ class TestCaseCustodyVerifyAndManifest(unittest.TestCase):
                     ),
                     3,
                 )
+
+
+class TestF4RawAcquisitionValidationTransactionsAndCli(unittest.TestCase):
+    """F4 tests for evidence_id grammar, atomic BEGIN IMMEDIATE checkpoints, and CLI error separation."""
+
+    def setUp(self) -> None:
+        self._ks_tmp = tempfile.TemporaryDirectory()
+        self._prev_ks = os.environ.get("VESTARA_KEY_STORE")
+        os.environ["VESTARA_KEY_STORE"] = str(Path(self._ks_tmp.name) / "keystore")
+
+    def tearDown(self) -> None:
+        if self._prev_ks is None:
+            os.environ.pop("VESTARA_KEY_STORE", None)
+        else:
+            os.environ["VESTARA_KEY_STORE"] = self._prev_ks
+        self._ks_tmp.cleanup()
+
+    def test_f4_evidence_id_exact_grammar_and_legacy_verify_exception(self) -> None:
+        from vestara.case.migration import PROVENANCE_MIGRATED_DB_ONLY
+        from vestara.common.hashing import hash_file
+        from vestara.evidence.durability import UnsafeEvidencePathError
+        from vestara.evidence.verify import validate_raw_evidence_id
+
+        # Accepted grammar edge cases: len 1, len 128, internal dots, case-sensitivity
+        valid_ids = [
+            "A",
+            "9",
+            "EV-01",
+            "ev-01",
+            "EV.2026.01",
+            "A" + ("b1._-" * 25) + "cd",  # exact length 128
+        ]
+        self.assertEqual(len(valid_ids[-1]), 128)
+        for vid in valid_ids:
+            self.assertEqual(validate_raw_evidence_id(vid), vid)
+
+        # Rejected IDs: len 0, len 129, traversal, separators, leading/trailing punctuation,
+        # consecutive dots, reserved .e01/.raw (any case), whitespace, NUL, Unicode, non-str.
+        invalid_ids = [
+            "",
+            "A" * 129,
+            "../escaped",
+            "..\\escaped",
+            "a/b",
+            "a\\b",
+            ".hidden",
+            "-flag",
+            "_tmp",
+            "EV-1.",
+            "EV-1-",
+            "EV-1_",
+            "EV..01",
+            "EV.e01",
+            "EV.E01",
+            "EV-CASE.e01",
+            "EV-CASE.E01",
+            "EV-CASE.e01-backup",
+            "EV-CASE.E01_copy",
+            "ev.E01.part1",
+            "EV.raw",
+            "EV.RAW",
+            "EV-CASE.RaW",
+            "EV-CASE.raw-backup",
+            "EV 01",
+            "EV\t01",
+            "EV\n01",
+            "EV\x0001",
+            "EV-\u00e901",
+            None,
+            123,
+            b"EV-01",
+        ]
+        for bad in invalid_ids:
+            with self.assertRaises(UnsafeEvidencePathError, msg=f"Should reject {bad!r}"):
+                validate_raw_evidence_id(bad)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            case_dir = root / "case-grammar"
+            ws, _ = CaseWorkspace.initialize(
+                root_dir=case_dir,
+                case_id="CASE-GRAMMAR",
+                examiner="Abdul Haadi",
+            )
+            src_img = root / "src.img"
+            src_img.write_bytes(b"GRAMMAR_TEST_PAYLOAD" * 32)
+
+            # Traversal ID must fail before any disk or custody mutation
+            with self.assertRaises(UnsafeEvidencePathError):
+                acquire_into_case(
+                    workspace=ws,
+                    source_path=src_img,
+                    evidence_id="../escaped",
+                    label="Traversal",
+                    actor="Abdul Haadi",
+                )
+            self.assertFalse((case_dir / "escaped.raw").exists())
+            self.assertEqual(list(ws.evidence_dir.iterdir()), [])
+            with ws.connect() as conn:
+                self.assertEqual(len(CustodyChain(conn).list_entries()), 1)
+
+            # Non-existent invalid ID in verify_evidence_image raises UnsafeEvidencePathError
+            with self.assertRaises(UnsafeEvidencePathError):
+                verify_evidence_image(ws, "../escaped", actor="Abdul Haadi")
+
+            # Read-only compatibility exception: pre-v0.2.0 migrated legacy raw row with spaces in ID
+            # verifies safely through segment_relpath without interpolating evidence_id into a path.
+            legacy_file = ws.evidence_dir / "legacy_safe_disk.raw"
+            legacy_file.write_bytes(b"LEGACY_MIGRATED_PAYLOAD" * 64)
+            lh = hash_file(legacy_file)
+            legacy_id = "LEGACY EV 01"
+            with ws.connect() as conn:
+                conn.execute(
+                    """
+                    INSERT INTO evidence_items (
+                        evidence_id, label, source_path, image_path, size_bytes,
+                        sha256, blake2b, acquisition_mode, protection_state,
+                        acquired_at, verification_status, image_format,
+                        container_relpath, segment_count, total_container_bytes,
+                        read_error_assurance
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, 'offline', 'FILE_IMAGE_SOURCE',
+                              '2026-01-01T00:00:00Z', 'VERIFIED_DB_ONLY', 'raw',
+                              'evidence/legacy_safe_disk.raw', 1, ?, 'LEGACY_UNKNOWN_ASSURANCE')
+                    """,
+                    (
+                        legacy_id,
+                        "Legacy Disk",
+                        "/legacy/src.img",
+                        str(legacy_file),
+                        lh.size_bytes,
+                        lh.sha256,
+                        lh.blake2b,
+                        lh.size_bytes,
+                    ),
+                )
+                conn.execute(
+                    """
+                    INSERT INTO evidence_segments (
+                        evidence_id, segment_index, segment_filename, segment_relpath,
+                        size_bytes, sha256, blake2b, provenance_source, verification_status
+                    ) VALUES (?, 1, 'legacy_safe_disk.raw', 'evidence/legacy_safe_disk.raw',
+                              ?, ?, ?, ?, 'VERIFIED_DB_ONLY')
+                    """,
+                    (
+                        legacy_id,
+                        lh.size_bytes,
+                        lh.sha256,
+                        lh.blake2b,
+                        PROVENANCE_MIGRATED_DB_ONLY,
+                    ),
+                )
+            rep = verify_evidence_image(ws, legacy_id, actor="Abdul Haadi")
+            self.assertTrue(rep.passed)
+            self.assertEqual(rep.verification_status, "VERIFIED_DB_ONLY")
+
+    def test_f4_e01_verify_dispatch_not_blocked_by_raw_evidence_id_grammar(self) -> None:
+        from unittest.mock import patch
+        from vestara.evidence.durability import UnsafeEvidencePathError, validate_evidence_id
+        from vestara.evidence.verify import validate_raw_evidence_id
+
+        # IDs accepted by the general E01 validator (`validate_evidence_id`) but rejected
+        # by the stricter raw validator (`validate_raw_evidence_id`).
+        e01_only_ids = [
+            "EV-E01-TRAILING.",
+            "EV-E01-LEGACY.raw",
+        ]
+        for eid in e01_only_ids:
+            self.assertEqual(validate_evidence_id(eid), eid)
+            with self.assertRaises(UnsafeEvidencePathError):
+                validate_raw_evidence_id(eid)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            case_dir = root / "case-e01-id-compat"
+            ws, _ = CaseWorkspace.initialize(
+                root_dir=case_dir,
+                case_id="CASE-E01-COMPAT",
+                examiner="Abdul Haadi",
+            )
+
+            # 1. Existing DB record with image_format='e01' and raw-rejected ID -> dispatches to verify_e01_evidence
+            db_e01_id = e01_only_ids[0]
+            with ws.connect() as conn:
+                conn.execute(
+                    """
+                    INSERT INTO evidence_items (
+                        evidence_id, label, source_path, image_path, size_bytes,
+                        sha256, blake2b, acquisition_mode, protection_state,
+                        acquired_at, verification_status, image_format,
+                        container_relpath, segment_count, total_container_bytes,
+                        read_error_assurance
+                    ) VALUES (?, 'E01 Legacy ID', '/dev/loop0', ?, 4096,
+                              ?, ?, 'offline', 'KERNEL_EVIDENCE_LOCKED_RO',
+                              '2026-06-01T00:00:00Z', 'VERIFIED_AT_ACQUISITION', 'e01',
+                              ?, 1, 4096, 'VERIFIED_ZERO_ERRORS')
+                    """,
+                    (
+                        db_e01_id,
+                        str(ws.evidence_dir / f"{db_e01_id}.e01"),
+                        "a" * 64,
+                        "b" * 64,
+                        f"evidence/{db_e01_id}.e01",
+                    ),
+                )
+
+            dispatched_ids: list[str] = []
+
+            def fake_verify_e01(**kwargs: object) -> dict[str, object]:
+                dispatched_ids.append(str(kwargs["evidence_id"]))
+                return {"dispatched_e01": kwargs["evidence_id"]}
+
+            with patch(
+                "vestara.evidence.e01_verify.verify_e01_evidence",
+                side_effect=fake_verify_e01,
+            ):
+                res1 = verify_evidence_image(ws, db_e01_id, actor="Abdul Haadi")
+            self.assertEqual(res1, {"dispatched_e01": db_e01_id})
+            self.assertEqual(dispatched_ids, [db_e01_id])
+
+            # 2. Missing DB record with on-disk E01 artifact matching general validator ID -> dispatches safely
+            disk_e01_id = e01_only_ids[1]
+            (ws.evidence_dir / f"{disk_e01_id}.e01").mkdir()
+            with patch(
+                "vestara.evidence.e01_verify.verify_e01_evidence",
+                side_effect=fake_verify_e01,
+            ):
+                res2 = verify_evidence_image(ws, disk_e01_id, actor="Abdul Haadi")
+            self.assertEqual(res2, {"dispatched_e01": disk_e01_id})
+            self.assertEqual(dispatched_ids, [db_e01_id, disk_e01_id])
+
+            # 3. Missing DB record with no E01 artifact and traversal ID still raises UnsafeEvidencePathError
+            with self.assertRaises(UnsafeEvidencePathError):
+                verify_evidence_image(ws, "../outside", actor="Abdul Haadi")
+
+            # 4. Missing DB record with valid raw ID and no E01 artifact still raises KeyError
+            with self.assertRaises(KeyError):
+                verify_evidence_image(ws, "EV-NOT-FOUND", actor="Abdul Haadi")
+
+    def test_f4_transaction_rollback_checkpoint_atomicity_and_no_id_reuse(self) -> None:
+        from unittest.mock import patch
+        from vestara.evidence import verify as verify_mod
+        from vestara.evidence.verify import _durable_begin_immediate_tx
+
+        # Verify INSERT OR REPLACE SQL statement was completely removed from verify.py
+        verify_src = Path(verify_mod.__file__).read_text(encoding="utf-8")
+        self.assertNotIn("INSERT OR REPLACE INTO", verify_src)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            case_dir = root / "case-tx"
+            ws, kp = CaseWorkspace.initialize(
+                root_dir=case_dir,
+                case_id="CASE-TX",
+                examiner="Abdul Haadi",
+            )
+            src_img = root / "src.img"
+            src_img.write_bytes(b"TX_ATOMICITY_BLOCK" * 256)
+
+            # 1. Rollback after append_entry(STARTED) before create_checkpoint() -> zero partial commit
+            with self.assertRaises(RuntimeError):
+                with _durable_begin_immediate_tx(ws) as conn:
+                    CustodyChain(conn).append_entry(
+                        actor="Abdul Haadi",
+                        action="EVIDENCE_ACQUISITION_STARTED",
+                        evidence_id="EV-RB-1",
+                        details={"image_format": "raw"},
+                    )
+                    raise RuntimeError("injected failure before checkpoint")
+
+            with ws.connect() as conn:
+                chain = CustodyChain(conn)
+                res = chain.verify_chain()
+                self.assertTrue(res.valid)
+                self.assertEqual(res.entries_checked, 1)
+                self.assertEqual(res.checkpoints_checked, 1)
+                self.assertEqual(res.uncheckpointed_tail_count, 0)
+
+            # 2. Rollback inside create_checkpoint() during acquire_into_case() -> zero orphaned STARTED
+            with patch.object(
+                CustodyChain,
+                "create_checkpoint",
+                side_effect=RuntimeError("injected checkpoint signing error"),
+            ):
+                with self.assertRaises(RuntimeError):
+                    acquire_into_case(
+                        workspace=ws,
+                        source_path=src_img,
+                        evidence_id="EV-RB-2",
+                        label="Rollback",
+                        actor="Abdul Haadi",
+                    )
+
+            self.assertEqual(list(ws.evidence_dir.iterdir()), [])
+            with ws.connect() as conn:
+                chain = CustodyChain(conn)
+                res = chain.verify_chain()
+                self.assertTrue(res.valid)
+                self.assertEqual(res.entries_checked, 1)
+                self.assertEqual(res.checkpoints_checked, 1)
+                self.assertEqual(res.uncheckpointed_tail_count, 0)
+
+            # 3. Active mid-stream acquisition has zero uncheckpointed tail
+            mid_checks: list[tuple[int, int, int]] = []
+
+            def inspect_mid_stream(chunk: bytes, offset: int) -> None:
+                if offset == 0:
+                    with ws.connect() as conn:
+                        cres = CustodyChain(conn).verify_chain()
+                        mid_checks.append(
+                            (cres.entries_checked, cres.checkpoints_checked, cres.uncheckpointed_tail_count)
+                        )
+
+            rec = acquire_into_case(
+                workspace=ws,
+                source_path=src_img,
+                evidence_id="EV-OK-TX",
+                label="Clean",
+                actor="Abdul Haadi",
+                chunk_size=1024,
+                write_chunk_hook=inspect_mid_stream,
+            )
+            self.assertEqual(rec.verification_status, "VERIFIED_AT_ACQUISITION")
+            self.assertEqual(mid_checks, [(2, 2, 0)])
+
+            # 4. Zero-byte Step 10 failure removes .part, writes no evidence_items row, checkpoints
+            #    EVIDENCE_ACQUISITION_FAILED, and blocks subsequent reuse of the same evidence_id!
+            def fail_immediately(chunk: bytes, offset: int) -> None:
+                raise OSError("Simulated failure before first write")
+
+            with self.assertRaises(OSError):
+                acquire_into_case(
+                    workspace=ws,
+                    source_path=src_img,
+                    evidence_id="EV-ZERO-FAIL",
+                    label="Zero Byte Fail",
+                    actor="Abdul Haadi",
+                    write_chunk_hook=fail_immediately,
+                )
+
+            self.assertFalse((ws.evidence_dir / "EV-ZERO-FAIL.raw.part").exists())
+            self.assertFalse((ws.evidence_dir / "EV-ZERO-FAIL.raw.incomplete").exists())
+            with self.assertRaises(KeyError):
+                ws.get_evidence("EV-ZERO-FAIL")
+            with ws.connect() as conn:
+                chain = CustodyChain(conn)
+                cres = chain.verify_chain()
+                self.assertTrue(cres.valid)
+                self.assertEqual(cres.uncheckpointed_tail_count, 0)
+                fail_entries = [
+                    e for e in chain.list_entries()
+                    if e.evidence_id == "EV-ZERO-FAIL" and e.action == "EVIDENCE_ACQUISITION_FAILED"
+                ]
+                self.assertEqual(len(fail_entries), 1)
+                self.assertIsNone(fail_entries[0].details["retained_incomplete_path"])
+                self.assertIsNone(fail_entries[0].details["retained_incomplete_relpath"])
+                self.assertEqual(fail_entries[0].details["retained_size_bytes"], 0)
+                self.assertIsNone(fail_entries[0].details["retained_sha256"])
+                self.assertIsNone(fail_entries[0].details["retained_blake2b"])
+
+            # Reusing EV-ZERO-FAIL must fail closed because custody_journal already references it
+            with self.assertRaises(FileExistsError):
+                acquire_into_case(
+                    workspace=ws,
+                    source_path=src_img,
+                    evidence_id="EV-ZERO-FAIL",
+                    label="Reuse Attempt",
+                    actor="Abdul Haadi",
+                )
+
+    def test_f4_cli_input_vs_state_error_separation_and_f5_untouched(self) -> None:
+        from unittest.mock import patch
+        from vestara.evidence.durability import CaseLockError
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            case_dir = root / "case-cli-f4"
+            ws, _ = CaseWorkspace.initialize(
+                root_dir=case_dir,
+                case_id="CASE-CLI-F4",
+                examiner="Abdul Haadi",
+            )
+            src_img = root / "disk.img"
+            src_img.write_bytes(b"CLI_F4_PAYLOAD" * 64)
+
+            # 1. Invalid evidence_id on raw acquire -> exit 2 (ARGUMENT ERROR), zero files/custody
+            err = io.StringIO()
+            with redirect_stdout(io.StringIO()), redirect_stderr(err):
+                rc = main(
+                    [
+                        "evidence",
+                        "acquire",
+                        str(case_dir),
+                        str(src_img),
+                        "--evidence-id",
+                        "../escaped",
+                        "--label",
+                        "Bad ID",
+                    ]
+                )
+            self.assertEqual(rc, 2)
+            self.assertIn("ARGUMENT ERROR:", err.getvalue())
+            self.assertFalse((case_dir / "escaped.raw").exists())
+
+            # 2. Invalid evidence_id on verify -> exit 2 (ARGUMENT ERROR)
+            err = io.StringIO()
+            with redirect_stdout(io.StringIO()), redirect_stderr(err):
+                rc = main(["evidence", "verify", str(case_dir), "../escaped"])
+            self.assertEqual(rc, 2)
+            self.assertIn("ARGUMENT ERROR:", err.getvalue())
+
+            # 3. Persisted INCOMPLETE_FAILED state -> RawAcquisitionStateError -> exit 1 (ERROR, NOT ARGUMENT ERROR)
+            def fail_mid(chunk: bytes, offset: int) -> None:
+                if offset >= 256:
+                    raise OSError("Simulated mid-write failure")
+
+            with self.assertRaises(OSError):
+                acquire_into_case(
+                    workspace=ws,
+                    source_path=src_img,
+                    evidence_id="EV-INC-CLI",
+                    label="Incomplete",
+                    actor="Abdul Haadi",
+                    chunk_size=256,
+                    write_chunk_hook=fail_mid,
+                )
+            err = io.StringIO()
+            with redirect_stdout(io.StringIO()), redirect_stderr(err):
+                rc = main(["evidence", "verify", str(case_dir), "EV-INC-CLI"])
+            self.assertEqual(rc, 1)
+            self.assertIn("ERROR:", err.getvalue())
+            self.assertNotIn("ARGUMENT ERROR:", err.getvalue())
+
+            # 4. Unexpected internal ValueError -> exit 1 (ERROR, NOT ARGUMENT ERROR)
+            with patch(
+                "vestara.cli.main.acquire_into_case",
+                side_effect=ValueError("unexpected internal bug"),
+            ):
+                err = io.StringIO()
+                with redirect_stdout(io.StringIO()), redirect_stderr(err):
+                    rc = main(
+                        [
+                            "evidence",
+                            "acquire",
+                            str(case_dir),
+                            str(src_img),
+                            "--evidence-id",
+                            "EV-INT-ERR",
+                            "--label",
+                            "Internal Error",
+                        ]
+                    )
+                self.assertEqual(rc, 1)
+                self.assertIn("ERROR:", err.getvalue())
+                self.assertNotIn("ARGUMENT ERROR:", err.getvalue())
+
+            # 5. CaseLockError -> exit 1 (CASE LOCKED)
+            with patch(
+                "vestara.cli.main.acquire_into_case",
+                side_effect=CaseLockError("lock busy"),
+            ):
+                err = io.StringIO()
+                with redirect_stdout(io.StringIO()), redirect_stderr(err):
+                    rc = main(
+                        [
+                            "evidence",
+                            "acquire",
+                            str(case_dir),
+                            str(src_img),
+                            "--evidence-id",
+                            "EV-LOCKED-CLI",
+                            "--label",
+                            "Locked",
+                        ]
+                    )
+                self.assertEqual(rc, 1)
+                self.assertIn("CASE LOCKED:", err.getvalue())
 
 
 if __name__ == "__main__":
