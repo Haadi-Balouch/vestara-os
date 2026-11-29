@@ -89,6 +89,7 @@ from vestara.evidence.e01_acquire import (
     stream_source_with_error_policy,
     validate_contiguous_ewf1_segment_names,
 )
+from vestara.evidence import e01_verify as e01_verify_mod
 from vestara.evidence.e01_verify import (
     AuditPersistenceOutcome,
     E01VerificationReport,
@@ -96,6 +97,10 @@ from vestara.evidence.e01_verify import (
     EPISTEMIC_CONTAINER_VERIFY_NOTE,
     verify_e01_evidence,
 )
+from vestara.evidence import ewf_seccomp
+from vestara.evidence import ewf_shim
+from vestara.evidence import ewf_verify_snapshot as snap_mod
+from vestara.evidence import ewf_verify_worker as worker_mod
 from vestara.evidence.ewf_hashing import (
     AcquisitionStreamHasher,
     BadSectorRange,
@@ -105,12 +110,25 @@ from vestara.evidence.ewf_hashing import (
 )
 from vestara.evidence.ewf_verify_snapshot import (
     DEFAULT_SCRATCH_MARGIN_BYTES,
+    SNAPSHOT_REASON_CONCURRENT_OPEN_LSTAT_MUTATION,
+    SNAPSHOT_REASON_MANIFEST_DIR_MISSING,
+    SNAPSHOT_REASON_MANIFEST_SEGMENT_MISSING,
+    SNAPSHOT_REASON_PRE_PARSE_SHA256_MISMATCH,
+    SNAPSHOT_REASON_PRE_PARSE_SIZE_MISMATCH,
     InsufficientScratchSpaceError,
     IsolatedVerificationResult,
     LauncherValidationError,
+    SandboxContainerIntegrityError,
     SandboxTimeoutError,
     SandboxUnavailableError,
+    SandboxWorkerExecutionError,
+    SandboxWorkerOperationalError,
     SegmentManifestEntry,
+    SnapshotArtifactIntegrityError,
+    SnapshotIntegrityError,
+    SnapshotIsolationError,
+    SnapshotOperationalIOError,
+    parse_worker_response_payload,
 )
 from vestara.evidence.protection import (
     DeviceProtectionStatus,
@@ -3549,6 +3567,190 @@ class TestNativeLinuxE01EndToEnd(unittest.TestCase):
         self.assertTrue((ws3.evidence_dir / quarantine_dir_name("EV-KILL3") / "EV-KILL3.E01").is_file())
         self.assertEqual(ws3.get_evidence("EV-KILL3").verification_status, "INCOMPLETE_FAILED")
 
+    def test_e01_f1_native_stage5a_and_operational_non_mutation(self) -> None:
+        """Native Debian 13 proof: real Stage 5a private-snapshot failures & operational errors
+        return exit 8 with zero DB, segment, custody-journal, or checkpoint mutation."""
+        work = Path(tempfile.mkdtemp(prefix="p4c_f1_native_", dir=self._art["tmp_root"]))
+        ws, kp, tstore = _init_case(work)
+        src_img = self._create_source_file(work, size_bytes=1024 * 1024)
+
+        acq_proc = self._run_acquire_in_subprocess(ws, src_img, "EV-F1-NAT")
+        self.assertEqual(acq_proc.returncode, 0, msg=acq_proc.stdout + acq_proc.stderr)
+        acq_info = json.loads(acq_proc.stdout.strip().splitlines()[-1])
+        self.assertEqual(acq_info["outcome"], CommitOutcome.COMMITTED.value)
+
+        def _snap_db() -> dict[str, Any]:
+            with ws.connect() as conn:
+                ev = conn.execute(
+                    "SELECT verification_status, verified_at FROM evidence_items WHERE evidence_id = ?",
+                    ("EV-F1-NAT",),
+                ).fetchone()
+                segs = [
+                    (int(r["segment_index"]), str(r["verification_status"]))
+                    for r in conn.execute(
+                        "SELECT segment_index, verification_status FROM evidence_segments "
+                        "WHERE evidence_id = ? ORDER BY segment_index ASC",
+                        ("EV-F1-NAT",),
+                    ).fetchall()
+                ]
+                jcnt = int(conn.execute("SELECT COUNT(*) FROM custody_journal").fetchone()[0])
+                jhead = conn.execute(
+                    "SELECT seq, entry_hash FROM custody_journal ORDER BY seq DESC LIMIT 1"
+                ).fetchone()
+                cps = [
+                    (int(r["checkpoint_id"]), int(r["up_to_seq"]), str(r["entry_hash"]))
+                    for r in conn.execute(
+                        "SELECT checkpoint_id, up_to_seq, entry_hash FROM custody_checkpoints "
+                        "ORDER BY checkpoint_id ASC"
+                    ).fetchall()
+                ]
+                return {
+                    "item_status": str(ev["verification_status"]),
+                    "verified_at": ev["verified_at"],
+                    "segments": segs,
+                    "journal_count": jcnt,
+                    "journal_head": (int(jhead["seq"]), str(jhead["entry_hash"])),
+                    "checkpoints": cps,
+                }
+
+        baseline = _snap_db()
+        real_parse = snap_mod.parse_worker_response_payload
+        seg_name = ws.list_evidence_segments("EV-F1-NAT")[0].segment_filename
+
+        # 1. REAL Stage 5a private-snapshot digest mismatch -> exit 8, ZERO DB/custody/checkpoint mutation!
+        def _tamper_private_snap(raw_bytes: bytes, **kw: Any) -> dict[str, Any]:
+            parsed = real_parse(raw_bytes, **kw)
+            for vdir in ws.evidence_dir.glob(".verify.EV-F1-NAT.*"):
+                sdir = vdir / "snap"
+                sfile = sdir / seg_name
+                os.chmod(sdir, 0o700)
+                os.chmod(sfile, 0o600)
+                raw = bytearray(sfile.read_bytes())
+                raw[-1] ^= 0xFF
+                sfile.write_bytes(bytes(raw))
+                os.chmod(sfile, 0o444)
+                os.chmod(sdir, 0o555)
+            return parsed
+
+        with mock.patch.object(snap_mod, "parse_worker_response_payload", side_effect=_tamper_private_snap):
+            rep_5a_dig = verify_e01_evidence(
+                ws,
+                "EV-F1-NAT",
+                "examiner@vestara",
+                trust_store=tstore,
+                launcher_path=str(self._art["launcher_res"].output_path),
+                shim_path=str(self._art["shim_res"].output_path),
+                expected_launcher_sha256=self._art["launcher_res"].sha256,
+                expected_shim_sha256=self._art["shim_res"].sha256,
+                **self._mode_kwargs(),
+            )
+        self.assertEqual(rep_5a_dig.outcome, E01VerifyOutcome.OPERATIONAL_ERROR)
+        self.assertEqual(rep_5a_dig.exit_code, 8)
+        self.assertFalse(rep_5a_dig.passed)
+        self.assertEqual(rep_5a_dig.audit_persistence, AuditPersistenceOutcome.NOT_APPLICABLE)
+        self.assertFalse(rep_5a_dig.custody_mutated)
+        self.assertFalse(rep_5a_dig.tamper_recorded_in_custody)
+        self.assertEqual(rep_5a_dig.mismatches, ())
+        self.assertEqual(_snap_db(), baseline)
+
+        # 2. REAL Stage 5a private-snapshot disappearance -> exit 8, ZERO mutation!
+        def _unlink_private_snap(raw_bytes: bytes, **kw: Any) -> dict[str, Any]:
+            parsed = real_parse(raw_bytes, **kw)
+            for vdir in ws.evidence_dir.glob(".verify.EV-F1-NAT.*"):
+                sdir = vdir / "snap"
+                os.chmod(sdir, 0o700)
+                (sdir / seg_name).unlink()
+                os.chmod(sdir, 0o555)
+            return parsed
+
+        with mock.patch.object(snap_mod, "parse_worker_response_payload", side_effect=_unlink_private_snap):
+            rep_5a_gone = verify_e01_evidence(
+                ws,
+                "EV-F1-NAT",
+                "examiner@vestara",
+                trust_store=tstore,
+                launcher_path=str(self._art["launcher_res"].output_path),
+                shim_path=str(self._art["shim_res"].output_path),
+                expected_launcher_sha256=self._art["launcher_res"].sha256,
+                expected_shim_sha256=self._art["shim_res"].sha256,
+                **self._mode_kwargs(),
+            )
+        self.assertEqual(rep_5a_gone.outcome, E01VerifyOutcome.OPERATIONAL_ERROR)
+        self.assertEqual(rep_5a_gone.exit_code, 8)
+        self.assertEqual(_snap_db(), baseline)
+
+        # 3. Missing --verify-scratch-dir -> exit 8, ZERO mutation!
+        rep_noscr = verify_e01_evidence(
+            ws,
+            "EV-F1-NAT",
+            "examiner@vestara",
+            trust_store=tstore,
+            launcher_path=str(self._art["launcher_res"].output_path),
+            shim_path=str(self._art["shim_res"].output_path),
+            expected_launcher_sha256=self._art["launcher_res"].sha256,
+            expected_shim_sha256=self._art["shim_res"].sha256,
+            verify_scratch_dir=work / "does_not_exist_scratch",
+            **self._mode_kwargs(),
+        )
+        self.assertEqual(rep_noscr.outcome, E01VerifyOutcome.OPERATIONAL_ERROR)
+        self.assertEqual(rep_noscr.exit_code, 8)
+        self.assertEqual(_snap_db(), baseline)
+
+        # 4. Symlink in python_src (UnsafeEvidencePathError) -> exit 8, ZERO mutation!
+        bad_pysrc = self._art["bin_root"] / "f1_symlink_pysrc"
+        if bad_pysrc.exists():
+            shutil.rmtree(bad_pysrc)
+        src_origin = self._art["staged_python_src"] or self._art["repo_src"]
+        shutil.copytree(src_origin, bad_pysrc)
+        if self._art["euid"] == 0:
+            os.chown(bad_pysrc, 0, 0)
+        os.chmod(bad_pysrc, 0o755)
+        for p in bad_pysrc.rglob("*"):
+            if self._art["euid"] == 0:
+                os.chown(p, 0, 0)
+            os.chmod(p, 0o755 if p.is_dir() else 0o644)
+        os.symlink("/etc/hostname", bad_pysrc / "vestara" / "evidence" / "evil_f1.py")
+        mode_kw = dict(self._mode_kwargs())
+        mode_kw["_python_src_override"] = bad_pysrc
+        rep_sym = verify_e01_evidence(
+            ws,
+            "EV-F1-NAT",
+            "examiner@vestara",
+            trust_store=tstore,
+            launcher_path=str(self._art["launcher_res"].output_path),
+            shim_path=str(self._art["shim_res"].output_path),
+            expected_launcher_sha256=self._art["launcher_res"].sha256,
+            expected_shim_sha256=self._art["shim_res"].sha256,
+            **mode_kw,
+        )
+        self.assertEqual(rep_sym.outcome, E01VerifyOutcome.OPERATIONAL_ERROR)
+        self.assertEqual(rep_sym.exit_code, 8)
+        self.assertEqual(_snap_db(), baseline)
+
+        # 5. Delete authoritative manifest segment on disk -> TAMPER_DETECTED (exit 3, CONFIRMED_COMMITTED)
+        (ws.evidence_dir / final_dir_name("EV-F1-NAT") / seg_name).unlink()
+        rep_miss = verify_e01_evidence(
+            ws,
+            "EV-F1-NAT",
+            "examiner@vestara",
+            trust_store=tstore,
+            launcher_path=str(self._art["launcher_res"].output_path),
+            shim_path=str(self._art["shim_res"].output_path),
+            expected_launcher_sha256=self._art["launcher_res"].sha256,
+            expected_shim_sha256=self._art["shim_res"].sha256,
+            **self._mode_kwargs(),
+        )
+        self.assertEqual(rep_miss.outcome, E01VerifyOutcome.TAMPER_DETECTED)
+        self.assertEqual(rep_miss.exit_code, 3)
+        self.assertEqual(rep_miss.audit_persistence, AuditPersistenceOutcome.CONFIRMED_COMMITTED)
+        self.assertTrue(rep_miss.custody_mutated)
+        self.assertTrue(rep_miss.tamper_recorded_in_custody)
+        self.assertTrue(any(m["category"] == "SEGMENT_MISSING_OR_UNSAFE" for m in rep_miss.mismatches))
+        after_tamper = _snap_db()
+        self.assertEqual(after_tamper["item_status"], "TAMPER_DETECTED")
+        self.assertEqual(after_tamper["journal_count"], baseline["journal_count"] + 1)
+        self.assertEqual(len(after_tamper["checkpoints"]), len(baseline["checkpoints"]) + 1)
+
 
 @unittest.skipUnless(
     sys.platform == "linux" and hasattr(os, "geteuid") and os.geteuid() == 0,
@@ -3934,6 +4136,322 @@ class TestPrivilegedLinuxBlockDeviceAndDmError(unittest.TestCase):
             self.assertEqual(ws.get_evidence("EV-DRIFT-G4").verification_status, "INCOMPLETE_FAILED")
         finally:
             self._detach_loop(loop_dev)
+
+
+class TestF1TamperClassificationAndRealNonMutation(unittest.TestCase):
+    """Cross-platform F1 Revision 4 real-SQLite non-mutation & genuine tamper-persistence tests."""
+
+    @staticmethod
+    def _capture_db_snapshot(ws: CaseWorkspace, evidence_id: str) -> dict[str, Any]:
+        with ws.connect() as conn:
+            ev = conn.execute(
+                "SELECT verification_status, verified_at FROM evidence_items WHERE evidence_id = ?",
+                (evidence_id,),
+            ).fetchone()
+            segs = [
+                (int(r["segment_index"]), str(r["verification_status"]))
+                for r in conn.execute(
+                    "SELECT segment_index, verification_status FROM evidence_segments "
+                    "WHERE evidence_id = ? ORDER BY segment_index ASC",
+                    (evidence_id,),
+                ).fetchall()
+            ]
+            jcnt = int(conn.execute("SELECT COUNT(*) FROM custody_journal").fetchone()[0])
+            jhead = conn.execute(
+                "SELECT seq, entry_hash FROM custody_journal ORDER BY seq DESC LIMIT 1"
+            ).fetchone()
+            cps = [
+                (int(r["checkpoint_id"]), int(r["up_to_seq"]), str(r["entry_hash"]))
+                for r in conn.execute(
+                    "SELECT checkpoint_id, up_to_seq, entry_hash FROM custody_checkpoints "
+                    "ORDER BY checkpoint_id ASC"
+                ).fetchall()
+            ]
+            return {
+                "item_status": str(ev["verification_status"]),
+                "verified_at": ev["verified_at"],
+                "segments": segs,
+                "journal_count": jcnt,
+                "journal_head": (int(jhead["seq"]), str(jhead["entry_hash"])),
+                "checkpoints": cps,
+            }
+
+    @staticmethod
+    def _run_real_worker_and_parse(exc_to_raise: BaseException) -> Exception:
+        """Execute real `worker_mod.run_worker_main()` and `parse_worker_response_payload()`."""
+        req_bytes = json.dumps(
+            {
+                "schema_version": 1,
+                "shim_path": worker_mod.SANDBOX_SHIM_PATH,
+                "shim_sha256": "a" * 64,
+                "segment_paths": ["/snap/EV-F1.E01"],
+                "expected_media_size_bytes": 4096,
+                "compute_readable_extents_v1": True,
+                "max_error_ranges": 64,
+                "read_chunk_bytes": 4096,
+            }
+        ).encode("utf-8")
+        captured_fd3: list[bytes] = []
+
+        def _capture_write(fd: int, payload: bytes) -> None:
+            if fd == worker_mod.RESPONSE_FD:
+                captured_fd3.append(payload)
+
+        with (
+            mock.patch.object(worker_mod, "_read_bounded_fd", return_value=req_bytes),
+            mock.patch.object(worker_mod, "_write_all_fd", side_effect=_capture_write),
+            mock.patch.object(worker_mod, "assert_single_threaded", return_value=1),
+            mock.patch.object(os, "getuid", return_value=65534, create=True),
+            mock.patch.object(os, "geteuid", return_value=65534, create=True),
+            mock.patch.object(os, "getgid", return_value=65534, create=True),
+            mock.patch.object(os, "getegid", return_value=65534, create=True),
+            mock.patch.object(worker_mod, "load_ewf_shim", side_effect=exc_to_raise),
+            mock.patch.object(sys, "stderr", io.StringIO()),
+        ):
+            rc = worker_mod.run_worker_main()
+        assert rc == 1 and len(captured_fd3) == 1
+        try:
+            parse_worker_response_payload(
+                captured_fd3[0],
+                expected_segment_paths=["/snap/EV-F1.E01"],
+                compute_readable_extents_v1=True,
+            )
+        except Exception as parsed_exc:
+            return parsed_exc
+        raise AssertionError("Expected parse_worker_response_payload() to raise")
+
+    def test_f1_01_string_heuristic_symbols_removed_from_e01_verify(self) -> None:
+        self.assertFalse(hasattr(e01_verify_mod, "_CONTAINER_CORRUPTION_HINTS"))
+        self.assertFalse(hasattr(e01_verify_mod, "_is_container_integrity_worker_error"))
+
+    def test_f1_02_operational_worker_exceptions_zero_mutation_real_sqlite(self) -> None:
+        operational_exceptions: tuple[BaseException, ...] = (
+            MemoryError("libewf ewf sha256 mismatch digest mismatch corrupt EwfReadError"),
+            ewf_seccomp.SeccompInstallError("seccomp ewf error"),
+            worker_mod.SandboxWxeViolationError("wxe ewf error"),
+            ewf_shim.EwfShimLoadError("shim ewf load error"),
+            ewf_shim.EwfIsolationError("isolation ewf error"),
+            worker_mod.SandboxRequestValidationError("bad ewf request"),
+            UnsafeEvidencePathError("symlink in ewf path"),
+            OSError(errno.EIO, "I/O error reading ewf"),
+            OSError(errno.EMFILE, "Too many open files"),
+            OSError(errno.ENFILE, "File table overflow"),
+            OSError(errno.EACCES, "Permission denied"),
+            OSError(errno.ENOSPC, "No space left on device"),
+            FileNotFoundError("unrelated runtime file missing"),
+            ewf_shim.EwfReadError("untyped operational read error"),
+            worker_mod.OperationalWorkerError(
+                "SHIM_LIBEWF_UNCLASSIFIED_ERROR",
+                "opaque libewf failure with errno == 0 (rc=-8)",
+            ),
+            worker_mod.OperationalWorkerError(
+                "SHIM_CAPACITY_EXCEEDED",
+                "acquiry error range buffer capacity exceeded (rc=-7)",
+            ),
+            ValueError("internal hasher programming bug"),
+        )
+        for exc_obj in operational_exceptions:
+            with self.subTest(exc=type(exc_obj).__name__, msg=str(exc_obj)), tempfile.TemporaryDirectory() as td:
+                fx = _make_committed_e01_fixture(Path(td), evidence_id="EV-F1-OP")
+                ws = fx["workspace"]
+                before = self._capture_db_snapshot(ws, "EV-F1-OP")
+                parsed_exc = self._run_real_worker_and_parse(exc_obj)
+                self.assertIsInstance(parsed_exc, SandboxWorkerOperationalError)
+                self.assertNotIsInstance(parsed_exc, SandboxContainerIntegrityError)
+
+                rep = verify_e01_evidence(
+                    ws,
+                    "EV-F1-OP",
+                    "examiner@vestara",
+                    trust_store=fx["trust_store"],
+                    _verify_snapshot_fn=lambda **_kw: (_ for _ in ()).throw(parsed_exc),
+                )
+                self.assertEqual(rep.outcome, E01VerifyOutcome.OPERATIONAL_ERROR)
+                self.assertEqual(rep.exit_code, 8)
+                self.assertFalse(rep.passed)
+                self.assertEqual(rep.audit_persistence, AuditPersistenceOutcome.NOT_APPLICABLE)
+                self.assertEqual(rep.verification_status, before["item_status"])
+                self.assertIsNone(rep.custody_seq)
+                self.assertFalse(rep.custody_mutated)
+                self.assertFalse(rep.tamper_recorded_in_custody)
+                self.assertEqual(rep.mismatches, ())
+                self.assertEqual(self._capture_db_snapshot(ws, "EV-F1-OP"), before)
+
+    def test_f1_03_stage5a_private_snapshot_and_fail_closed_dispatch_zero_mutation_real_sqlite(self) -> None:
+        class _UnknownSnapshotSubclass(SnapshotIntegrityError):
+            pass
+
+        class _UnknownWorkerIntegritySubclass(SandboxContainerIntegrityError):
+            pass
+
+        non_tamper_exceptions: tuple[Exception, ...] = (
+            SnapshotArtifactIntegrityError(
+                "Stage 5a private snapshot digest mismatch on EV-F1-5A.E01",
+                reason_code="SNAPSHOT_POST_PARSE_REHASH_MISMATCH",
+            ),
+            SnapshotIsolationError(
+                "Private verification snapshot disappeared during Stage 5a",
+                reason_code="SNAPSHOT_DISAPPEARED_DURING_VERIFICATION",
+            ),
+            SnapshotIsolationError(
+                "Snapshot shares inode with original evidence",
+                reason_code="SNAPSHOT_ISOLATION_SHARED_INODE",
+            ),
+            SnapshotIsolationError(
+                "snap_dir_fd identity changed",
+                reason_code="SNAPSHOT_ISOLATION_DIR_IDENTITY_CHANGED",
+            ),
+            SnapshotOperationalIOError(
+                "Unexplained short read during Stage 3 copy",
+                reason_code="SNAPSHOT_UNEXPLAINED_SHORT_READ",
+            ),
+            SnapshotOperationalIOError(
+                "Missing scratch directory",
+                reason_code="SCRATCH_DIR_IO_ERROR",
+            ),
+            UnsafeEvidencePathError("Symlink rejected in Stage 3"),
+            FileNotFoundError("Unrelated FileNotFoundError"),
+            OSError(errno.EIO, "Stage 3 EIO"),
+            SnapshotIntegrityError("Unspecified reason_code must fail safe operationally"),
+            SnapshotIntegrityError("Unrecognized reason_code", reason_code="UNKNOWN_CODE"),
+            _UnknownSnapshotSubclass(
+                "Unrecognized subclass must fail safe operationally",
+                reason_code=SNAPSHOT_REASON_PRE_PARSE_SHA256_MISMATCH,
+            ),
+            _UnknownWorkerIntegritySubclass(
+                "Unrecognized worker integrity subclass must fail safe",
+                error_code="CONTAINER_ACQUIRED_SHA256_MISMATCH",
+            ),
+            SandboxWorkerExecutionError("bare libewf sha256 mismatch corrupt"),
+        )
+        for exc_obj in non_tamper_exceptions:
+            with self.subTest(exc=type(exc_obj).__name__, msg=str(exc_obj)), tempfile.TemporaryDirectory() as td:
+                fx = _make_committed_e01_fixture(Path(td), evidence_id="EV-F1-5A")
+                ws = fx["workspace"]
+                before = self._capture_db_snapshot(ws, "EV-F1-5A")
+
+                rep = verify_e01_evidence(
+                    ws,
+                    "EV-F1-5A",
+                    "examiner@vestara",
+                    trust_store=fx["trust_store"],
+                    _verify_snapshot_fn=lambda **_kw: (_ for _ in ()).throw(exc_obj),
+                )
+                self.assertEqual(rep.outcome, E01VerifyOutcome.OPERATIONAL_ERROR)
+                self.assertEqual(rep.exit_code, 8)
+                self.assertFalse(rep.passed)
+                self.assertEqual(rep.audit_persistence, AuditPersistenceOutcome.NOT_APPLICABLE)
+                self.assertEqual(rep.verification_status, before["item_status"])
+                self.assertIsNone(rep.custody_seq)
+                self.assertFalse(rep.custody_mutated)
+                self.assertFalse(rep.tamper_recorded_in_custody)
+                self.assertEqual(rep.mismatches, ())
+                self.assertEqual(self._capture_db_snapshot(ws, "EV-F1-5A"), before)
+
+    def test_f1_04_genuine_integrity_mismatches_commit_tamper_audit_real_sqlite(self) -> None:
+        integrity_cases: tuple[tuple[Exception, str, bool], ...] = (
+            (
+                self._run_real_worker_and_parse(
+                    worker_mod.ContainerIntegrityError(
+                        "CONTAINER_ACQUIRED_SHA256_MISMATCH",
+                        "Expected acquired_stream_sha256 mismatch",
+                    )
+                ),
+                "CONTAINER_PARSE_OR_STREAM_MISMATCH",
+                False,
+            ),
+            (
+                self._run_real_worker_and_parse(
+                    worker_mod.ContainerIntegrityError(
+                        "CONTAINER_STREAM_LENGTH_MISMATCH",
+                        "clean-read total_read != media_size",
+                    )
+                ),
+                "CONTAINER_PARSE_OR_STREAM_MISMATCH",
+                False,
+            ),
+            (
+                self._run_real_worker_and_parse(
+                    worker_mod.InvalidContainerBadSectorMetadataError(
+                        "Adjacent error2 ranges coalesce past UINT32_MAX"
+                    )
+                ),
+                "CONTAINER_PARSE_OR_STREAM_MISMATCH",
+                False,
+            ),
+            (
+                SnapshotIntegrityError(
+                    "Authoritative manifest segment missing",
+                    reason_code=SNAPSHOT_REASON_MANIFEST_SEGMENT_MISSING,
+                ),
+                "SEGMENT_MISSING_OR_UNSAFE",
+                False,
+            ),
+            (
+                SnapshotIntegrityError(
+                    "Authoritative evidence directory missing",
+                    reason_code=SNAPSHOT_REASON_MANIFEST_DIR_MISSING,
+                ),
+                "SEGMENT_MISSING_OR_UNSAFE",
+                False,
+            ),
+            (
+                SnapshotIntegrityError(
+                    "Original segment mutated between open() and lstat()",
+                    reason_code=SNAPSHOT_REASON_CONCURRENT_OPEN_LSTAT_MUTATION,
+                ),
+                "CONCURRENT_EVIDENCE_MUTATION",
+                True,
+            ),
+            (
+                SnapshotIntegrityError(
+                    "Segment size mismatch confirmed by fstat",
+                    reason_code=SNAPSHOT_REASON_PRE_PARSE_SIZE_MISMATCH,
+                ),
+                "SEGMENT_PRE_PARSE_HASH_MISMATCH",
+                False,
+            ),
+            (
+                SnapshotIntegrityError(
+                    "Segment SHA-256 mismatch before worker spawn",
+                    reason_code=SNAPSHOT_REASON_PRE_PARSE_SHA256_MISMATCH,
+                ),
+                "SEGMENT_PRE_PARSE_HASH_MISMATCH",
+                False,
+            ),
+        )
+        for idx, (exc_obj, exp_cat, exp_mut) in enumerate(integrity_cases):
+            with self.subTest(case=idx, exc=type(exc_obj).__name__, cat=exp_cat), tempfile.TemporaryDirectory() as td:
+                eid = f"EV-F1-TAMP-{idx}"
+                fx = _make_committed_e01_fixture(Path(td), evidence_id=eid)
+                ws = fx["workspace"]
+                before = self._capture_db_snapshot(ws, eid)
+
+                rep = verify_e01_evidence(
+                    ws,
+                    eid,
+                    "examiner@vestara",
+                    trust_store=fx["trust_store"],
+                    _verify_snapshot_fn=lambda **_kw: (_ for _ in ()).throw(exc_obj),
+                )
+                self.assertEqual(rep.outcome, E01VerifyOutcome.TAMPER_DETECTED)
+                self.assertEqual(rep.exit_code, 3)
+                self.assertFalse(rep.passed)
+                self.assertEqual(rep.audit_persistence, AuditPersistenceOutcome.CONFIRMED_COMMITTED)
+                self.assertTrue(rep.custody_mutated)
+                self.assertTrue(rep.tamper_recorded_in_custody)
+                self.assertEqual(rep.concurrent_evidence_mutation_detected, exp_mut)
+                self.assertTrue(any(m["category"] == exp_cat for m in rep.mismatches))
+
+                after = self._capture_db_snapshot(ws, eid)
+                self.assertEqual(after["item_status"], "TAMPER_DETECTED")
+                self.assertTrue(all(st == "TAMPER_DETECTED" for _, st in after["segments"]))
+                self.assertEqual(after["journal_count"], before["journal_count"] + 1)
+                self.assertEqual(len(after["checkpoints"]), len(before["checkpoints"]) + 1)
+                with ws.connect() as conn:
+                    chain_res = CustodyChain(conn).verify_chain(trust_store=fx["trust_store"])
+                    self.assertTrue(chain_res.valid)
+                    self.assertTrue(chain_res.trusted_signer)
 
 
 if __name__ == "__main__":

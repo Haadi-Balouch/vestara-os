@@ -89,16 +89,32 @@ from vestara.evidence.ewf_verify_snapshot import (
     DEFAULT_WALL_TIMEOUT_SECONDS,
     DEFAULT_WORKER_GID,
     DEFAULT_WORKER_UID,
+    SNAPSHOT_INTEGRITY_REASON_CODES,
+    SNAPSHOT_REASON_CONCURRENT_OPEN_LSTAT_MUTATION,
+    SNAPSHOT_REASON_MANIFEST_DIR_MISSING,
+    SNAPSHOT_REASON_MANIFEST_SEGMENT_MISSING,
+    SNAPSHOT_REASON_PRE_PARSE_BLAKE2B_MISMATCH,
+    SNAPSHOT_REASON_PRE_PARSE_SHA256_MISMATCH,
+    SNAPSHOT_REASON_PRE_PARSE_SIZE_MISMATCH,
     InsufficientScratchSpaceError,
     IsolatedVerificationResult,
     LauncherValidationError,
+    SandboxContainerIntegrityError,
     SandboxTimeoutError,
     SandboxUnavailableError,
     SandboxWorkerExecutionError,
+    SandboxWorkerOperationalError,
     SegmentManifestEntry,
+    SnapshotArtifactIntegrityError,
     SnapshotIntegrityError,
+    SnapshotIsolationError,
+    SnapshotOperationalIOError,
     WorkerOutputLimitExceededError,
     verify_e01_snapshot_isolated,
+)
+from vestara.evidence.ewf_verify_worker import (
+    CONTAINER_INTEGRITY_ERROR_CODES,
+    ERROR_CLASS_CONTAINER_INTEGRITY,
 )
 
 
@@ -327,39 +343,64 @@ def _emit_diagnostic_stderr(tag: str, payload: Mapping[str, Any]) -> None:
 
 
 # ---------------------------------------------------------------------------
-# Worker Failure Classification Helper
+# Structured Non-Mutation Operational Error Report Builder (F1 Revision 4)
 # ---------------------------------------------------------------------------
+# Note: Tampering is NEVER inferred from exception-message text, executable
+# names, or stderr. Only exact typed exceptions carrying closed allowlisted
+# integrity codes can enter the tamper-audit path.
 
-_CONTAINER_CORRUPTION_HINTS: tuple[str, ...] = (
-    "digest mismatch",
-    "sha256 mismatch",
-    "blake2b mismatch",
-    "md5 mismatch",
-    "sha1 mismatch",
-    "media_size",
-    "bad_sector",
-    "error2",
-    "readable_extents",
-    "segment_paths",
-    "libewf",
-    "ewf",
-    "header",
-    "truncated",
-    "corrupt",
-    "unexpected eof",
-    "stream_and_verify",
-    "EwfReadError",
-    "EwfVerificationError",
-)
+_SNAPSHOT_REASON_TO_MISMATCH_CATEGORY: dict[str, tuple[str, bool]] = {
+    SNAPSHOT_REASON_MANIFEST_DIR_MISSING: ("SEGMENT_MISSING_OR_UNSAFE", False),
+    SNAPSHOT_REASON_MANIFEST_SEGMENT_MISSING: ("SEGMENT_MISSING_OR_UNSAFE", False),
+    SNAPSHOT_REASON_CONCURRENT_OPEN_LSTAT_MUTATION: ("CONCURRENT_EVIDENCE_MUTATION", True),
+    SNAPSHOT_REASON_PRE_PARSE_SIZE_MISMATCH: ("SEGMENT_PRE_PARSE_HASH_MISMATCH", False),
+    SNAPSHOT_REASON_PRE_PARSE_SHA256_MISMATCH: ("SEGMENT_PRE_PARSE_HASH_MISMATCH", False),
+    SNAPSHOT_REASON_PRE_PARSE_BLAKE2B_MISMATCH: ("SEGMENT_PRE_PARSE_HASH_MISMATCH", False),
+}
 
 
-def _is_container_integrity_worker_error(exc: SandboxWorkerExecutionError) -> bool:
-    msg = str(exc).lower()
-    if "terminated abnormally (signal" in msg:
-        return False
-    if "exit code 125" in msg or "exit code 126" in msg or "exit code 127" in msg:
-        return False
-    return any(hint.lower() in msg for hint in _CONTAINER_CORRUPTION_HINTS)
+def _build_operational_error_report(
+    *,
+    evidence_id: str,
+    image_path: str,
+    cur_status: str,
+    verified_at: str,
+    auth_media_size: int,
+    auth_acq_sha256: str,
+    auth_acq_blake2b: str,
+    auth_v1_sha256: str | None,
+    auth_bad_count: int,
+    auth_seg_count: int,
+    diagnostic: str,
+) -> E01VerificationReport:
+    """Build a non-mutating `OPERATIONAL_ERROR` (exit 8) report prior to audit persistence."""
+    return E01VerificationReport(
+        evidence_id=evidence_id,
+        image_path=image_path,
+        passed=False,
+        outcome=E01VerifyOutcome.OPERATIONAL_ERROR,
+        audit_persistence=AuditPersistenceOutcome.NOT_APPLICABLE,
+        verification_status=cur_status,
+        verified_at=verified_at,
+        custody_seq=None,
+        custody_mutated=False,
+        tamper_recorded_in_custody=False,
+        authenticated_custody=True,
+        concurrent_evidence_mutation_detected=False,
+        expected_size_bytes=auth_media_size,
+        actual_size_bytes=None,
+        expected_sha256=auth_acq_sha256,
+        actual_sha256=None,
+        expected_blake2b=auth_acq_blake2b,
+        actual_blake2b=None,
+        expected_readable_extents_sha256=auth_v1_sha256,
+        actual_readable_extents_sha256=None,
+        expected_bad_sector_count=auth_bad_count,
+        actual_bad_sector_count=None,
+        segment_count=auth_seg_count,
+        mismatches=(),
+        diagnostics=(diagnostic,),
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -1483,119 +1524,104 @@ def verify_e01_evidence(
                 _after_snapshot_auth_hook=_after_snapshot_auth_hook,
                 _during_worker_hook=_during_worker_hook,
             )
+        except SandboxContainerIntegrityError as exc:
+            # Strict fail-closed check: only exact SandboxContainerIntegrityError with
+            # closed allowlisted error_class & error_code enters the tamper path.
+            if (
+                type(exc) is not SandboxContainerIntegrityError
+                or exc.error_class != ERROR_CLASS_CONTAINER_INTEGRITY
+                or type(exc.error_code) is not str
+                or exc.error_code not in CONTAINER_INTEGRITY_ERROR_CODES
+            ):
+                return _build_operational_error_report(
+                    evidence_id=eid,
+                    image_path=str(expected_ev_dir),
+                    cur_status=cur_status,
+                    verified_at=verified_at,
+                    auth_media_size=auth_media_size,
+                    auth_acq_sha256=auth_acq_sha256,
+                    auth_acq_blake2b=auth_acq_blake2b,
+                    auth_v1_sha256=auth_v1_sha256,
+                    auth_bad_count=auth_bad_count,
+                    auth_seg_count=auth_seg_count,
+                    diagnostic=(
+                        f"Operational worker error (unrecognized integrity exception/code "
+                        f"{type(exc).__name__}/{getattr(exc, 'error_code', None)!r}): {exc}"
+                    ),
+                )
+            detail_msg = exc.worker_error_message or str(exc)
+            mismatches.append(
+                {
+                    "category": "CONTAINER_PARSE_OR_STREAM_MISMATCH",
+                    "subject": final_dir_name(eid),
+                    "detail": f"{exc.error_code}: {detail_msg}",
+                }
+            )
+        except SnapshotIntegrityError as exc:
+            # Strict fail-closed check: only exact SnapshotIntegrityError with a closed
+            # Stage 3 authoritative-evidence reason_code enters the tamper path.
+            reason_code = getattr(exc, "reason_code", None)
+            if (
+                type(exc) is not SnapshotIntegrityError
+                or type(reason_code) is not str
+                or reason_code not in SNAPSHOT_INTEGRITY_REASON_CODES
+                or reason_code not in _SNAPSHOT_REASON_TO_MISMATCH_CATEGORY
+            ):
+                return _build_operational_error_report(
+                    evidence_id=eid,
+                    image_path=str(expected_ev_dir),
+                    cur_status=cur_status,
+                    verified_at=verified_at,
+                    auth_media_size=auth_media_size,
+                    auth_acq_sha256=auth_acq_sha256,
+                    auth_acq_blake2b=auth_acq_blake2b,
+                    auth_v1_sha256=auth_v1_sha256,
+                    auth_bad_count=auth_bad_count,
+                    auth_seg_count=auth_seg_count,
+                    diagnostic=(
+                        f"Operational snapshot error (unspecified/unrecognized reason_code "
+                        f"{reason_code!r} on {type(exc).__name__}): {exc}"
+                    ),
+                )
+            category, is_concurrent_mut = _SNAPSHOT_REASON_TO_MISMATCH_CATEGORY[reason_code]
+            if is_concurrent_mut:
+                concurrent_mut = True
+            mismatches.append(
+                {
+                    "category": category,
+                    "subject": final_dir_name(eid),
+                    "detail": f"{reason_code}: {exc}",
+                }
+            )
         except (
             SandboxUnavailableError,
             InsufficientScratchSpaceError,
             LauncherValidationError,
             SandboxTimeoutError,
             WorkerOutputLimitExceededError,
+            SnapshotOperationalIOError,
+            SnapshotIsolationError,
+            SnapshotArtifactIntegrityError,
+            SandboxWorkerOperationalError,
+            SandboxWorkerExecutionError,
+            UnsafeEvidencePathError,
+            OSError,
         ) as op_exc:
-            # Non-tamper operational error: ZERO DB/custody mutation!
-            return E01VerificationReport(
+            # All operational, isolation, Stage 5a private-snapshot, unsafe-path,
+            # unrelated FileNotFoundError/OSError, and unclassified worker failures
+            # return OPERATIONAL_ERROR (exit 8) with ZERO DB/custody mutation.
+            return _build_operational_error_report(
                 evidence_id=eid,
                 image_path=str(expected_ev_dir),
-                passed=False,
-                outcome=E01VerifyOutcome.OPERATIONAL_ERROR,
-                audit_persistence=AuditPersistenceOutcome.NOT_APPLICABLE,
-                verification_status=cur_status,
+                cur_status=cur_status,
                 verified_at=verified_at,
-                custody_seq=None,
-                custody_mutated=False,
-                tamper_recorded_in_custody=False,
-                authenticated_custody=True,
-                concurrent_evidence_mutation_detected=False,
-                expected_size_bytes=auth_media_size,
-                actual_size_bytes=None,
-                expected_sha256=auth_acq_sha256,
-                actual_sha256=None,
-                expected_blake2b=auth_acq_blake2b,
-                actual_blake2b=None,
-                expected_readable_extents_sha256=auth_v1_sha256,
-                actual_readable_extents_sha256=None,
-                expected_bad_sector_count=auth_bad_count,
-                actual_bad_sector_count=None,
-                segment_count=auth_seg_count,
-                mismatches=(),
-                diagnostics=(f"Operational verification error ({type(op_exc).__name__}): {op_exc}",),
-            )
-        except UnsafeEvidencePathError as exc:
-            mismatches.append(
-                {
-                    "category": "SEGMENT_MISSING_OR_UNSAFE",
-                    "subject": final_dir_name(eid),
-                    "detail": str(exc),
-                }
-            )
-        except FileNotFoundError as exc:
-            mismatches.append(
-                {
-                    "category": "SEGMENT_MISSING_OR_UNSAFE",
-                    "subject": final_dir_name(eid),
-                    "detail": str(exc),
-                }
-            )
-        except SnapshotIntegrityError as exc:
-            msg = str(exc)
-            if "changed between open() and lstat()" in msg or "lstat binding check" in msg:
-                concurrent_mut = True
-                mismatches.append(
-                    {
-                        "category": "CONCURRENT_EVIDENCE_MUTATION",
-                        "subject": final_dir_name(eid),
-                        "detail": msg,
-                    }
-                )
-            elif "Failed opening original segment" in msg and "No such file" in msg:
-                mismatches.append(
-                    {
-                        "category": "SEGMENT_MISSING_OR_UNSAFE",
-                        "subject": final_dir_name(eid),
-                        "detail": msg,
-                    }
-                )
-            else:
-                mismatches.append(
-                    {
-                        "category": "SEGMENT_PRE_PARSE_HASH_MISMATCH",
-                        "subject": final_dir_name(eid),
-                        "detail": msg,
-                    }
-                )
-        except SandboxWorkerExecutionError as exc:
-            if not _is_container_integrity_worker_error(exc):
-                return E01VerificationReport(
-                    evidence_id=eid,
-                    image_path=str(expected_ev_dir),
-                    passed=False,
-                    outcome=E01VerifyOutcome.OPERATIONAL_ERROR,
-                    audit_persistence=AuditPersistenceOutcome.NOT_APPLICABLE,
-                    verification_status=cur_status,
-                    verified_at=verified_at,
-                    custody_seq=None,
-                    custody_mutated=False,
-                    tamper_recorded_in_custody=False,
-                    authenticated_custody=True,
-                    concurrent_evidence_mutation_detected=False,
-                    expected_size_bytes=auth_media_size,
-                    actual_size_bytes=None,
-                    expected_sha256=auth_acq_sha256,
-                    actual_sha256=None,
-                    expected_blake2b=auth_acq_blake2b,
-                    actual_blake2b=None,
-                    expected_readable_extents_sha256=auth_v1_sha256,
-                    actual_readable_extents_sha256=None,
-                    expected_bad_sector_count=auth_bad_count,
-                    actual_bad_sector_count=None,
-                    segment_count=auth_seg_count,
-                    mismatches=(),
-                    diagnostics=(f"Operational worker execution error: {exc}",),
-                )
-            mismatches.append(
-                {
-                    "category": "CONTAINER_PARSE_OR_STREAM_MISMATCH",
-                    "subject": final_dir_name(eid),
-                    "detail": str(exc),
-                }
+                auth_media_size=auth_media_size,
+                auth_acq_sha256=auth_acq_sha256,
+                auth_acq_blake2b=auth_acq_blake2b,
+                auth_v1_sha256=auth_v1_sha256,
+                auth_bad_count=auth_bad_count,
+                auth_seg_count=auth_seg_count,
+                diagnostic=f"Operational verification error ({type(op_exc).__name__}): {op_exc}",
             )
         else:
             iso_mode = iso_res.isolation_mode

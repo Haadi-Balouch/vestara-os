@@ -68,8 +68,12 @@ from vestara.evidence.ewf_hashing import (
 )
 from vestara.evidence.ewf_shim import DEFAULT_READ_CHUNK_BYTES
 from vestara.evidence.ewf_verify_worker import (
+    CONTAINER_INTEGRITY_ERROR_CODES,
+    ERROR_CLASS_CONTAINER_INTEGRITY,
+    ERROR_CLASS_OPERATIONAL,
     MAX_REQUEST_BYTES,
     MAX_RESPONSE_BYTES,
+    OPERATIONAL_ERROR_CODES,
     SANDBOX_SHIM_PATH,
     SANDBOX_SNAP_PREFIX,
     WORKER_REQUEST_SCHEMA_VERSION,
@@ -110,6 +114,30 @@ _HEX64_RE = re.compile(r"^[0-9a-f]{64}$")
 
 
 # ---------------------------------------------------------------------------
+# Stage 3 Authoritative-Evidence Integrity Reason Codes (Closed Set)
+# ---------------------------------------------------------------------------
+
+SNAPSHOT_REASON_UNSPECIFIED = "UNSPECIFIED"
+SNAPSHOT_REASON_MANIFEST_DIR_MISSING = "SNAPSHOT_MANIFEST_DIR_MISSING"
+SNAPSHOT_REASON_MANIFEST_SEGMENT_MISSING = "SNAPSHOT_MANIFEST_SEGMENT_MISSING"
+SNAPSHOT_REASON_CONCURRENT_OPEN_LSTAT_MUTATION = "SNAPSHOT_CONCURRENT_OPEN_LSTAT_MUTATION"
+SNAPSHOT_REASON_PRE_PARSE_SIZE_MISMATCH = "SNAPSHOT_PRE_PARSE_SIZE_MISMATCH"
+SNAPSHOT_REASON_PRE_PARSE_SHA256_MISMATCH = "SNAPSHOT_PRE_PARSE_SHA256_MISMATCH"
+SNAPSHOT_REASON_PRE_PARSE_BLAKE2B_MISMATCH = "SNAPSHOT_PRE_PARSE_BLAKE2B_MISMATCH"
+
+SNAPSHOT_INTEGRITY_REASON_CODES: frozenset[str] = frozenset(
+    {
+        SNAPSHOT_REASON_MANIFEST_DIR_MISSING,
+        SNAPSHOT_REASON_MANIFEST_SEGMENT_MISSING,
+        SNAPSHOT_REASON_CONCURRENT_OPEN_LSTAT_MUTATION,
+        SNAPSHOT_REASON_PRE_PARSE_SIZE_MISMATCH,
+        SNAPSHOT_REASON_PRE_PARSE_SHA256_MISMATCH,
+        SNAPSHOT_REASON_PRE_PARSE_BLAKE2B_MISMATCH,
+    }
+)
+
+
+# ---------------------------------------------------------------------------
 # Exceptions
 # ---------------------------------------------------------------------------
 
@@ -127,7 +155,45 @@ class InsufficientScratchSpaceError(SandboxVerificationError):
 
 
 class SnapshotIntegrityError(SandboxVerificationError):
-    """Raised when pre-parser or post-parser snapshot bytes fail digest/size verification."""
+    """Raised strictly when Stage 3 validates authoritative original evidence and detects
+    absence, mutation, or size/digest mismatch against the Ed25519-signed manifest."""
+
+    def __init__(self, message: str, *, reason_code: str = SNAPSHOT_REASON_UNSPECIFIED) -> None:
+        super().__init__(message)
+        self.reason_code = reason_code
+
+
+class SnapshotOperationalIOError(SandboxVerificationError):
+    """Raised when Stage 3 or Stage 5a fails due to operational OS I/O, missing scratch dir,
+    short write, or unexplained short read (never evidence tampering)."""
+
+    def __init__(self, message: str, *, reason_code: str = "SNAPSHOT_IO_ERROR") -> None:
+        super().__init__(message)
+        self.reason_code = reason_code
+
+
+class SnapshotIsolationError(SandboxVerificationError):
+    """Raised when private verification snapshot isolation fails (shared inode with original,
+    snap_dir_fd identity drift, or Stage 5a private-snapshot disappearance)."""
+
+    def __init__(self, message: str, *, reason_code: str = "SNAPSHOT_ISOLATION_FAILURE") -> None:
+        super().__init__(message)
+        self.reason_code = reason_code
+
+
+class SnapshotArtifactIntegrityError(SandboxVerificationError):
+    """Raised when Stage 5a re-hashing of the private verification snapshot observes a
+    digest or size mismatch on existing snapshot bytes (operational reliability failure,
+    NOT proof that authoritative original evidence was modified)."""
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        reason_code: str = "SNAPSHOT_POST_PARSE_REHASH_MISMATCH",
+    ) -> None:
+        super().__init__(message)
+        self.reason_code = reason_code
 
 
 class LauncherValidationError(SandboxVerificationError):
@@ -143,7 +209,71 @@ class SandboxTimeoutError(SandboxVerificationError):
 
 
 class SandboxWorkerExecutionError(SandboxVerificationError):
-    """Raised when the sandboxed worker exits non-zero, dies by signal, or emits invalid JSON."""
+    """Base error raised when the sandboxed worker fails, dies by signal, or emits invalid JSON."""
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        error_class: str = ERROR_CLASS_OPERATIONAL,
+        error_code: str = "WORKER_INTERNAL_ERROR",
+        worker_error_type: str = "",
+        worker_error_message: str = "",
+        returncode: int | None = None,
+    ) -> None:
+        super().__init__(message)
+        self.error_class = error_class
+        self.error_code = error_code
+        self.worker_error_type = worker_error_type
+        self.worker_error_message = worker_error_message
+        self.returncode = returncode
+
+
+class SandboxContainerIntegrityError(SandboxWorkerExecutionError):
+    """Raised ONLY when the worker emits a validated `CONTAINER_INTEGRITY_ERROR` envelope
+    whose `error_code` belongs to the closed `CONTAINER_INTEGRITY_ERROR_CODES` set."""
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        error_code: str,
+        worker_error_type: str = "",
+        worker_error_message: str = "",
+        returncode: int | None = None,
+    ) -> None:
+        if type(error_code) is not str or error_code not in CONTAINER_INTEGRITY_ERROR_CODES:
+            raise ValueError(f"Invalid SandboxContainerIntegrityError code: {error_code!r}")
+        super().__init__(
+            message,
+            error_class=ERROR_CLASS_CONTAINER_INTEGRITY,
+            error_code=error_code,
+            worker_error_type=worker_error_type,
+            worker_error_message=worker_error_message,
+            returncode=returncode,
+        )
+
+
+class SandboxWorkerOperationalError(SandboxWorkerExecutionError):
+    """Raised for all operational worker failures, signal terminations, and malformed envelopes."""
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        error_code: str = "WORKER_INTERNAL_ERROR",
+        worker_error_type: str = "",
+        worker_error_message: str = "",
+        returncode: int | None = None,
+    ) -> None:
+        super().__init__(
+            message,
+            error_class=ERROR_CLASS_OPERATIONAL,
+            error_code=error_code,
+            worker_error_type=worker_error_type,
+            worker_error_message=worker_error_message,
+            returncode=returncode,
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -333,7 +463,10 @@ def parse_worker_response_payload(
 ) -> dict[str, Any]:
     """Parse and strictly validate the worker's canonical JSON response envelope."""
     if not raw_bytes:
-        raise SandboxWorkerExecutionError("Worker produced empty response on fd 3")
+        raise SandboxWorkerOperationalError(
+            "Worker produced empty response on fd 3",
+            error_code="WORKER_RESPONSE_PROTOCOL_ERROR",
+        )
     if len(raw_bytes) > MAX_RESPONSE_BYTES:
         raise WorkerOutputLimitExceededError(
             f"Worker response exceeded {MAX_RESPONSE_BYTES} bytes"
@@ -341,27 +474,80 @@ def parse_worker_response_payload(
     try:
         obj = json.loads(raw_bytes.decode("utf-8"))
     except (UnicodeDecodeError, json.JSONDecodeError) as exc:
-        raise SandboxWorkerExecutionError(f"Malformed worker response JSON: {exc}") from exc
+        raise SandboxWorkerOperationalError(
+            f"Malformed worker response JSON: {exc}",
+            error_code="WORKER_RESPONSE_PROTOCOL_ERROR",
+        ) from exc
 
     if not isinstance(obj, dict):
-        raise SandboxWorkerExecutionError("Worker response root must be a JSON object")
+        raise SandboxWorkerOperationalError(
+            "Worker response root must be a JSON object",
+            error_code="WORKER_RESPONSE_PROTOCOL_ERROR",
+        )
     if obj.get("schema_version") != WORKER_RESPONSE_SCHEMA_VERSION:
-        raise SandboxWorkerExecutionError(
-            f"Unsupported worker response schema_version: {obj.get('schema_version')!r}"
+        raise SandboxWorkerOperationalError(
+            f"Unsupported worker response schema_version: {obj.get('schema_version')!r}",
+            error_code="WORKER_RESPONSE_PROTOCOL_ERROR",
         )
     if obj.get("ok") is False:
-        err_t = obj.get("error_type", "WorkerError")
-        err_m = obj.get("error_message", "unknown error")
-        raise SandboxWorkerExecutionError(f"Sandboxed worker failed ({err_t}): {err_m}")
+        err_cls = obj.get("error_class")
+        err_code = obj.get("error_code")
+        raw_t = obj.get("error_type", "WorkerError")
+        raw_m = obj.get("error_message", "unknown error")
+        err_t = raw_t if type(raw_t) is str else str(raw_t)
+        err_m = raw_m if type(raw_m) is str else str(raw_m)
+
+        # Strictly validate closed (error_class, error_code) pair; NEVER inspect
+        # error_message, error_type, or stderr to infer container tampering.
+        if (
+            type(err_cls) is str
+            and type(err_code) is str
+            and err_cls == ERROR_CLASS_CONTAINER_INTEGRITY
+            and err_code in CONTAINER_INTEGRITY_ERROR_CODES
+        ):
+            raise SandboxContainerIntegrityError(
+                f"Sandboxed worker detected container integrity failure ({err_code}, {err_t}): {err_m}",
+                error_code=err_code,
+                worker_error_type=err_t,
+                worker_error_message=err_m,
+            )
+        if (
+            type(err_cls) is str
+            and type(err_code) is str
+            and err_cls == ERROR_CLASS_OPERATIONAL
+            and err_code in OPERATIONAL_ERROR_CODES
+        ):
+            raise SandboxWorkerOperationalError(
+                f"Sandboxed worker failed operationally ({err_code}, {err_t}): {err_m}",
+                error_code=err_code,
+                worker_error_type=err_t,
+                worker_error_message=err_m,
+            )
+        raise SandboxWorkerOperationalError(
+            f"Sandboxed worker returned malformed/unrecognized error envelope "
+            f"(error_class={err_cls!r}, error_code={err_code!r}, {err_t}): {err_m}",
+            error_code="WORKER_MALFORMED_ERROR_ENVELOPE",
+            worker_error_type=err_t,
+            worker_error_message=err_m,
+        )
     if obj.get("ok") is not True:
-        raise SandboxWorkerExecutionError("Worker response missing boolean 'ok' status")
+        raise SandboxWorkerOperationalError(
+            "Worker response missing boolean 'ok' status",
+            error_code="WORKER_RESPONSE_PROTOCOL_ERROR",
+        )
 
     if obj.get("segment_paths") != list(expected_segment_paths):
-        raise SandboxWorkerExecutionError("Worker response segment_paths did not match manifest")
+        raise SandboxWorkerOperationalError(
+            "Worker response segment_paths did not match manifest",
+            error_code="WORKER_RESPONSE_PROTOCOL_ERROR",
+        )
 
     attest = obj.get("worker_security_attestation")
     if not isinstance(attest, dict):
-        raise SandboxWorkerExecutionError("Worker response missing worker_security_attestation")
+        raise SandboxWorkerOperationalError(
+            "Worker response missing worker_security_attestation",
+            error_code="WORKER_RESPONSE_PROTOCOL_ERROR",
+        )
     for rwx_key in (
         "pre_seccomp_rwx_count",
         "pre_call_rwx_count",
@@ -369,16 +555,26 @@ def parse_worker_response_payload(
         "post_parse_rwx_count",
     ):
         if attest.get(rwx_key) != 0:
-            raise SandboxWorkerExecutionError(
-                f"Worker W^X attestation failed: {rwx_key}={attest.get(rwx_key)!r} (expected 0)"
+            raise SandboxWorkerOperationalError(
+                f"Worker W^X attestation failed: {rwx_key}={attest.get(rwx_key)!r} (expected 0)",
+                error_code="SANDBOX_WXE_VIOLATION",
             )
     if attest.get("seccomp_tsync_enforced") is not True:
-        raise SandboxWorkerExecutionError("Worker seccomp TSYNC attestation missing or false")
+        raise SandboxWorkerOperationalError(
+            "Worker seccomp TSYNC attestation missing or false",
+            error_code="SANDBOX_SECCOMP_FAILED",
+        )
     if attest.get("threads_before_hardening") != 1:
-        raise SandboxWorkerExecutionError("Worker single-thread attestation failed")
+        raise SandboxWorkerOperationalError(
+            "Worker single-thread attestation failed",
+            error_code="SANDBOX_THREAD_CHECK_FAILED",
+        )
 
     if compute_readable_extents_v1 and not isinstance(obj.get("readable_extents_v1"), dict):
-        raise SandboxWorkerExecutionError("Worker response missing readable_extents_v1 payload")
+        raise SandboxWorkerOperationalError(
+            "Worker response missing readable_extents_v1 payload",
+            error_code="WORKER_RESPONSE_PROTOCOL_ERROR",
+        )
 
     required_keys = (
         "media_size_bytes",
@@ -401,7 +597,10 @@ def parse_worker_response_payload(
     )
     missing = [k for k in required_keys if k not in obj]
     if missing:
-        raise SandboxWorkerExecutionError(f"Worker response missing required keys: {missing}")
+        raise SandboxWorkerOperationalError(
+            f"Worker response missing required keys: {missing}",
+            error_code="WORKER_RESPONSE_PROTOCOL_ERROR",
+        )
 
     return obj
 
@@ -1173,8 +1372,14 @@ def verify_e01_snapshot_isolated(
         )
 
         # Open scratch parent dir & verify fstatvfs space before creating snapshot
-        scratch_dir_fd = os.open(str(scratch_parent_path), dir_flags)
-        vfs = os.fstatvfs(scratch_dir_fd)
+        try:
+            scratch_dir_fd = os.open(str(scratch_parent_path), dir_flags)
+            vfs = os.fstatvfs(scratch_dir_fd)
+        except OSError as exc:
+            raise SnapshotOperationalIOError(
+                f"Failed opening or stating scratch directory {str(scratch_parent_path)!r}: {exc}",
+                reason_code="SCRATCH_DIR_IO_ERROR",
+            ) from exc
         available_bytes = int(vfs.f_bavail) * int(vfs.f_frsize)
         check_scratch_space_bytes(
             available_bytes,
@@ -1191,21 +1396,38 @@ def verify_e01_snapshot_isolated(
                 break
             except FileExistsError:
                 continue
+            except OSError as exc:
+                raise SnapshotOperationalIOError(
+                    f"Failed creating snapshot container directory in scratch dir: {exc}",
+                    reason_code="SCRATCH_DIR_IO_ERROR",
+                ) from exc
         if verify_name is None:
             raise SandboxVerificationError("Failed to allocate unique .verify snapshot directory")
 
         verify_dir_path = scratch_parent_path / verify_name
-        verify_dir_fd = os.open(verify_name, dir_flags, dir_fd=scratch_dir_fd)
-        os.fchmod(verify_dir_fd, 0o700)
-        verify_st = os.fstat(verify_dir_fd)
+        try:
+            verify_dir_fd = os.open(verify_name, dir_flags, dir_fd=scratch_dir_fd)
+            os.fchmod(verify_dir_fd, 0o700)
+            verify_st = os.fstat(verify_dir_fd)
+        except OSError as exc:
+            raise SnapshotOperationalIOError(
+                f"Failed preparing snapshot container directory {verify_name!r}: {exc}",
+                reason_code="SCRATCH_DIR_IO_ERROR",
+            ) from exc
         if verify_st.st_uid != euid:
             raise SandboxVerificationError("Snapshot container directory ownership mismatch")
         verify_dev = int(verify_st.st_dev)
         verify_ino = int(verify_st.st_ino)
 
-        os.mkdir("snap", 0o700, dir_fd=verify_dir_fd)
-        snap_dir_fd = _ensure_min_fd(os.open("snap", dir_flags, dir_fd=verify_dir_fd), min_fd=4)
-        snap_dir_st = os.fstat(snap_dir_fd)
+        try:
+            os.mkdir("snap", 0o700, dir_fd=verify_dir_fd)
+            snap_dir_fd = _ensure_min_fd(os.open("snap", dir_flags, dir_fd=verify_dir_fd), min_fd=4)
+            snap_dir_st = os.fstat(snap_dir_fd)
+        except OSError as exc:
+            raise SnapshotOperationalIOError(
+                f"Failed preparing snapshot snap/ directory: {exc}",
+                reason_code="SCRATCH_DIR_IO_ERROR",
+            ) from exc
         if snap_dir_st.st_uid != euid:
             raise SandboxVerificationError("Snapshot snap/ directory ownership mismatch")
         snap_dev = int(snap_dir_st.st_dev)
@@ -1213,7 +1435,22 @@ def verify_e01_snapshot_isolated(
         snap_dir_path = verify_dir_path / "snap"
 
         # Stage 3: Independent byte-copy & pre-parser authentication via anchored dir_fds
-        evidence_dir_fd = os.open(str(ev_dir_path), dir_flags)
+        try:
+            evidence_dir_fd = os.open(str(ev_dir_path), dir_flags)
+        except OSError as exc:
+            if exc.errno == errno.ENOENT:
+                raise SnapshotIntegrityError(
+                    f"Authoritative evidence directory missing: {str(ev_dir_path)!r}",
+                    reason_code=SNAPSHOT_REASON_MANIFEST_DIR_MISSING,
+                ) from exc
+            if exc.errno in (errno.ELOOP, errno.ENOTDIR):
+                raise UnsafeEvidencePathError(
+                    f"Evidence directory rejected (symlink or non-directory): {str(ev_dir_path)!r}"
+                ) from exc
+            raise SnapshotOperationalIOError(
+                f"Failed opening evidence directory {str(ev_dir_path)!r}: {exc}",
+                reason_code="EVIDENCE_DIR_IO_ERROR",
+            ) from exc
 
         for seg in manifest:
             orig_fd = -1
@@ -1229,19 +1466,37 @@ def verify_e01_snapshot_isolated(
                     raise UnsafeEvidencePathError(
                         f"Symlink segment rejected: {seg.segment_filename!r}"
                     ) from exc
-                raise SnapshotIntegrityError(
-                    f"Failed opening original segment {seg.segment_filename!r}: {exc}"
+                if exc.errno == errno.ENOENT:
+                    raise SnapshotIntegrityError(
+                        f"Authoritative manifest segment missing: {seg.segment_filename!r}",
+                        reason_code=SNAPSHOT_REASON_MANIFEST_SEGMENT_MISSING,
+                    ) from exc
+                raise SnapshotOperationalIOError(
+                    f"Operational error opening original segment {seg.segment_filename!r}: {exc}",
+                    reason_code="EVIDENCE_SEGMENT_IO_ERROR",
                 ) from exc
 
             orig_fds[seg.segment_filename] = orig_fd
             if _after_orig_open_hook is not None:
                 _after_orig_open_hook(ev_dir_path, seg.segment_filename)
-            f_st = os.fstat(orig_fd)
+            try:
+                f_st = os.fstat(orig_fd)
+            except OSError as exc:
+                raise SnapshotOperationalIOError(
+                    f"Operational fstat error on original segment {seg.segment_filename!r}: {exc}",
+                    reason_code="EVIDENCE_SEGMENT_IO_ERROR",
+                ) from exc
             try:
                 l_st = os.lstat(seg.segment_filename, dir_fd=evidence_dir_fd)
             except OSError as exc:
-                raise SnapshotIntegrityError(
-                    f"Failed lstat binding check on original segment {seg.segment_filename!r}: {exc}"
+                if exc.errno == errno.ENOENT:
+                    raise SnapshotIntegrityError(
+                        f"Failed lstat binding check on original segment {seg.segment_filename!r}: {exc}",
+                        reason_code=SNAPSHOT_REASON_CONCURRENT_OPEN_LSTAT_MUTATION,
+                    ) from exc
+                raise SnapshotOperationalIOError(
+                    f"Operational lstat error on original segment {seg.segment_filename!r}: {exc}",
+                    reason_code="EVIDENCE_LSTAT_IO_ERROR",
                 ) from exc
             if not stat_mod.S_ISREG(f_st.st_mode):
                 raise UnsafeEvidencePathError(
@@ -1256,78 +1511,157 @@ def verify_e01_snapshot_isolated(
             if f_fp.st_dev != l_fp.st_dev or f_fp.st_ino != l_fp.st_ino or f_fp != l_fp:
                 raise SnapshotIntegrityError(
                     f"Original segment {seg.segment_filename!r} changed between open() and lstat(): "
-                    f"fstat={f_fp}, lstat={l_fp}"
+                    f"fstat={f_fp}, lstat={l_fp}",
+                    reason_code=SNAPSHOT_REASON_CONCURRENT_OPEN_LSTAT_MUTATION,
                 )
             orig_fstat_pre[seg.segment_filename] = f_fp
             orig_lstat_pre[seg.segment_filename] = l_fp
 
             try:
-                snap_fd = os.open(
-                    seg.segment_filename,
-                    os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC,
-                    0o600,
-                    dir_fd=snap_dir_fd,
-                )
-                copied_filenames.append(seg.segment_filename)
-                snap_st = os.fstat(snap_fd)
+                try:
+                    snap_fd = os.open(
+                        seg.segment_filename,
+                        os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC,
+                        0o600,
+                        dir_fd=snap_dir_fd,
+                    )
+                    copied_filenames.append(seg.segment_filename)
+                    snap_st = os.fstat(snap_fd)
+                except OSError as exc:
+                    raise SnapshotOperationalIOError(
+                        f"Operational error creating snapshot segment {seg.segment_filename!r}: {exc}",
+                        reason_code="SNAPSHOT_COPY_IO_ERROR",
+                    ) from exc
                 if snap_st.st_dev == f_st.st_dev and snap_st.st_ino == f_st.st_ino:
-                    raise SnapshotIntegrityError(
-                        f"Snapshot segment {seg.segment_filename!r} shares inode with original evidence"
+                    raise SnapshotIsolationError(
+                        f"Snapshot segment {seg.segment_filename!r} shares inode with original evidence",
+                        reason_code="SNAPSHOT_ISOLATION_SHARED_INODE",
                     )
 
                 sha256_h = hashlib.sha256()
                 blake2b_h = hashlib.blake2b(digest_size=32)
                 copied = 0
                 while True:
-                    chunk = os.read(orig_fd, COPY_CHUNK_BYTES)
+                    try:
+                        chunk = os.read(orig_fd, COPY_CHUNK_BYTES)
+                    except InterruptedError:
+                        continue
+                    except OSError as exc:
+                        raise SnapshotOperationalIOError(
+                            f"Operational read error copying segment {seg.segment_filename!r}: {exc}",
+                            reason_code="SNAPSHOT_READ_IO_ERROR",
+                        ) from exc
                     if not chunk:
                         break
                     copied += len(chunk)
                     if copied > seg.expected_size_bytes:
+                        try:
+                            cur_st = os.fstat(orig_fd)
+                        except OSError as exc:
+                            raise SnapshotOperationalIOError(
+                                f"Operational fstat error verifying oversized read on "
+                                f"{seg.segment_filename!r}: {exc}",
+                                reason_code="EVIDENCE_SEGMENT_IO_ERROR",
+                            ) from exc
+                        if int(cur_st.st_size) != f_fp.st_size:
+                            raise SnapshotIntegrityError(
+                                f"Segment {seg.segment_filename!r} grew during Stage 3 copy "
+                                f"(pre_size={f_fp.st_size}, cur_size={cur_st.st_size})",
+                                reason_code=SNAPSHOT_REASON_CONCURRENT_OPEN_LSTAT_MUTATION,
+                            )
                         raise SnapshotIntegrityError(
                             f"Segment {seg.segment_filename!r} exceeded expected size "
-                            f"({copied} > {seg.expected_size_bytes}) before worker spawn"
+                            f"({copied} > {seg.expected_size_bytes}) before worker spawn",
+                            reason_code=SNAPSHOT_REASON_PRE_PARSE_SIZE_MISMATCH,
                         )
                     sha256_h.update(chunk)
                     blake2b_h.update(chunk)
                     view = memoryview(chunk)
                     off = 0
                     while off < len(chunk):
-                        written = os.write(snap_fd, view[off:])
+                        try:
+                            written = os.write(snap_fd, view[off:])
+                        except InterruptedError:
+                            continue
+                        except OSError as exc:
+                            raise SnapshotOperationalIOError(
+                                f"Operational write error copying snapshot segment "
+                                f"{seg.segment_filename!r}: {exc}",
+                                reason_code="SNAPSHOT_COPY_IO_ERROR",
+                            ) from exc
                         if written <= 0:
-                            raise SnapshotIntegrityError(
-                                f"Short write copying snapshot segment {seg.segment_filename!r}"
+                            raise SnapshotOperationalIOError(
+                                f"Short write copying snapshot segment {seg.segment_filename!r}",
+                                reason_code="SNAPSHOT_COPY_SHORT_WRITE",
                             )
                         off += written
 
                 actual_sha256 = sha256_h.hexdigest()
                 actual_blake2b = blake2b_h.hexdigest()
                 if copied != seg.expected_size_bytes:
-                    raise SnapshotIntegrityError(
-                        f"Segment {seg.segment_filename!r} size mismatch before worker spawn: "
-                        f"expected={seg.expected_size_bytes}, copied={copied}"
+                    try:
+                        post_eof_st = os.fstat(orig_fd)
+                    except OSError as exc:
+                        raise SnapshotOperationalIOError(
+                            f"Operational fstat error after EOF on segment "
+                            f"{seg.segment_filename!r}: {exc}",
+                            reason_code="EVIDENCE_SEGMENT_IO_ERROR",
+                        ) from exc
+                    if int(post_eof_st.st_size) != f_fp.st_size:
+                        raise SnapshotIntegrityError(
+                            f"Segment {seg.segment_filename!r} size changed during Stage 3 copy "
+                            f"(pre_size={f_fp.st_size}, post_eof_size={post_eof_st.st_size}, copied={copied})",
+                            reason_code=SNAPSHOT_REASON_CONCURRENT_OPEN_LSTAT_MUTATION,
+                        )
+                    if int(post_eof_st.st_size) == copied:
+                        raise SnapshotIntegrityError(
+                            f"Segment {seg.segment_filename!r} size mismatch before worker spawn: "
+                            f"expected={seg.expected_size_bytes}, copied={copied}",
+                            reason_code=SNAPSHOT_REASON_PRE_PARSE_SIZE_MISMATCH,
+                        )
+                    raise SnapshotOperationalIOError(
+                        f"Unexplained short read copying segment {seg.segment_filename!r}: "
+                        f"copied={copied} < fstat.st_size={post_eof_st.st_size}",
+                        reason_code="SNAPSHOT_UNEXPLAINED_SHORT_READ",
                     )
                 if not hmac.compare_digest(actual_sha256, seg.expected_sha256):
                     raise SnapshotIntegrityError(
                         f"Segment {seg.segment_filename!r} SHA-256 mismatch before worker spawn: "
-                        f"expected={seg.expected_sha256}, actual={actual_sha256}"
+                        f"expected={seg.expected_sha256}, actual={actual_sha256}",
+                        reason_code=SNAPSHOT_REASON_PRE_PARSE_SHA256_MISMATCH,
                     )
                 if not hmac.compare_digest(actual_blake2b, seg.expected_blake2b):
                     raise SnapshotIntegrityError(
                         f"Segment {seg.segment_filename!r} BLAKE2b mismatch before worker spawn: "
-                        f"expected={seg.expected_blake2b}, actual={actual_blake2b}"
+                        f"expected={seg.expected_blake2b}, actual={actual_blake2b}",
+                        reason_code=SNAPSHOT_REASON_PRE_PARSE_BLAKE2B_MISMATCH,
                     )
 
-                os.fchmod(snap_fd, 0o444)
+                try:
+                    os.fchmod(snap_fd, 0o444)
+                except OSError as exc:
+                    raise SnapshotOperationalIOError(
+                        f"Operational fchmod error on snapshot segment {seg.segment_filename!r}: {exc}",
+                        reason_code="SNAPSHOT_COPY_IO_ERROR",
+                    ) from exc
             finally:
                 _safe_close(snap_fd)
 
         # Lock down snap/ directory permissions to 0o555 (worker reads via descriptor-anchored
         # RO bind mount; outer `.verify.<id>.<nonce>/` remains 0o700 owned by root in Mode 1).
-        os.fchmod(snap_dir_fd, 0o555)
-        snap_post_copy_st = os.fstat(snap_dir_fd)
+        try:
+            os.fchmod(snap_dir_fd, 0o555)
+            snap_post_copy_st = os.fstat(snap_dir_fd)
+        except OSError as exc:
+            raise SnapshotOperationalIOError(
+                f"Operational error finalizing snap_dir_fd after Stage 3 copy: {exc}",
+                reason_code="SNAPSHOT_COPY_IO_ERROR",
+            ) from exc
         if int(snap_post_copy_st.st_dev) != snap_dev or int(snap_post_copy_st.st_ino) != snap_ino:
-            raise SnapshotIntegrityError("snap_dir_fd identity changed after Stage 3 copy")
+            raise SnapshotIsolationError(
+                "snap_dir_fd identity changed after Stage 3 copy",
+                reason_code="SNAPSHOT_ISOLATION_DIR_IDENTITY_CHANGED",
+            )
 
         if _after_snapshot_auth_hook is not None:
             _after_snapshot_auth_hook(verify_dir_path, snap_dir_path)
@@ -1447,7 +1781,17 @@ def verify_e01_snapshot_isolated(
         stderr_text = err_bytes.decode("utf-8", errors="replace")
 
         if returncode != 0:
-            # Surface structured JSON error if worker emitted one before exiting 1.
+            # Signal termination (SIGKILL, SIGSYS, SIGSEGV, etc.) is unconditionally operational;
+            # never consult partial resp_bytes or stderr to infer container tampering.
+            if returncode < 0:
+                raise SandboxWorkerOperationalError(
+                    f"Sandboxed verification worker terminated by signal {-returncode}: "
+                    f"{stderr_text[:1024]!r}",
+                    error_code="WORKER_SIGNAL_TERMINATED",
+                    returncode=returncode,
+                )
+            # Non-zero normal exit: preserve SandboxContainerIntegrityError ONLY when fd 3
+            # contains a strictly validated CONTAINER_INTEGRITY_ERROR envelope.
             if resp_bytes:
                 try:
                     parse_worker_response_payload(
@@ -1455,14 +1799,27 @@ def verify_e01_snapshot_isolated(
                         expected_segment_paths=sandbox_segment_paths,
                         compute_readable_extents_v1=compute_readable_extents_v1,
                     )
-                except SandboxWorkerExecutionError as parsed_err:
-                    raise SandboxWorkerExecutionError(
-                        f"{parsed_err} (returncode={returncode}, stderr={stderr_text[:512]!r})"
-                    ) from parsed_err
-            sig_desc = f"signal {-returncode}" if returncode < 0 else f"exit code {returncode}"
-            raise SandboxWorkerExecutionError(
-                f"Sandboxed verification worker terminated abnormally ({sig_desc}): "
-                f"{stderr_text[:1024]!r}"
+                except SandboxContainerIntegrityError as ci_err:
+                    raise SandboxContainerIntegrityError(
+                        f"{ci_err} (returncode={returncode})",
+                        error_code=ci_err.error_code,
+                        worker_error_type=ci_err.worker_error_type,
+                        worker_error_message=ci_err.worker_error_message,
+                        returncode=returncode,
+                    ) from ci_err
+                except SandboxWorkerExecutionError as op_err:
+                    raise SandboxWorkerOperationalError(
+                        f"{op_err} (returncode={returncode}, stderr={stderr_text[:512]!r})",
+                        error_code=op_err.error_code,
+                        worker_error_type=op_err.worker_error_type,
+                        worker_error_message=op_err.worker_error_message,
+                        returncode=returncode,
+                    ) from op_err
+            raise SandboxWorkerOperationalError(
+                f"Sandboxed verification worker terminated abnormally (exit code {returncode}): "
+                f"{stderr_text[:1024]!r}",
+                error_code="WORKER_ABNORMAL_EXIT",
+                returncode=returncode,
             )
 
         worker_obj = parse_worker_response_payload(
@@ -1471,42 +1828,89 @@ def verify_e01_snapshot_isolated(
             compute_readable_extents_v1=compute_readable_extents_v1,
         )
 
-        # Stage 5a: Optional auxiliary post-execution snapshot re-hash (detects persistent tampering
-        # only; explicitly NOT a substitute for Mode 1 mid-parse immutability).
+        # Stage 5a: Optional auxiliary post-execution private-snapshot re-hash.
+        # Every Stage 5a failure concerns the private verification snapshot copy (NOT
+        # authoritative original evidence) and therefore raises a strictly operational
+        # exception (SnapshotIsolationError, SnapshotArtifactIntegrityError, or
+        # SnapshotOperationalIOError), never SnapshotIntegrityError / TAMPER_DETECTED.
         post_rehash_matched: bool | None = None
         if rehash_snapshot_post_parse:
-            post_snap_st = os.fstat(snap_dir_fd)
+            try:
+                post_snap_st = os.fstat(snap_dir_fd)
+            except OSError as exc:
+                raise SnapshotOperationalIOError(
+                    f"Operational fstat error on snap_dir_fd during Stage 5a: {exc}",
+                    reason_code="POST_PARSE_REHASH_IO_ERROR",
+                ) from exc
             if int(post_snap_st.st_dev) != snap_dev or int(post_snap_st.st_ino) != snap_ino:
-                raise SnapshotIntegrityError(
-                    "Post-parse snap_dir_fd identity mismatch against authenticated snapshot"
+                raise SnapshotIsolationError(
+                    "Post-parse snap_dir_fd identity mismatch against authenticated snapshot",
+                    reason_code="SNAPSHOT_ISOLATION_DIR_IDENTITY_CHANGED",
                 )
             for seg in manifest:
-                check_fd = os.open(
-                    seg.segment_filename,
-                    os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC,
-                    dir_fd=snap_dir_fd,
-                )
+                try:
+                    check_fd = os.open(
+                        seg.segment_filename,
+                        os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC,
+                        dir_fd=snap_dir_fd,
+                    )
+                except OSError as exc:
+                    if exc.errno == errno.ENOENT:
+                        raise SnapshotIsolationError(
+                            f"Private verification snapshot segment disappeared during Stage 5a: "
+                            f"{seg.segment_filename!r}",
+                            reason_code="SNAPSHOT_DISAPPEARED_DURING_VERIFICATION",
+                        ) from exc
+                    raise SnapshotOperationalIOError(
+                        f"Operational error opening private snapshot segment "
+                        f"{seg.segment_filename!r} during Stage 5a: {exc}",
+                        reason_code="POST_PARSE_REHASH_IO_ERROR",
+                    ) from exc
                 try:
                     sha_h = hashlib.sha256()
                     b2_h = hashlib.blake2b(digest_size=32)
                     total = 0
                     while True:
-                        blk = os.read(check_fd, COPY_CHUNK_BYTES)
+                        try:
+                            blk = os.read(check_fd, COPY_CHUNK_BYTES)
+                        except InterruptedError:
+                            continue
+                        except OSError as exc:
+                            raise SnapshotOperationalIOError(
+                                f"Operational read error re-hashing private snapshot segment "
+                                f"{seg.segment_filename!r}: {exc}",
+                                reason_code="POST_PARSE_REHASH_IO_ERROR",
+                            ) from exc
                         if not blk:
                             break
                         total += len(blk)
                         sha_h.update(blk)
                         b2_h.update(blk)
+                    try:
+                        check_st = os.fstat(check_fd)
+                    except OSError as exc:
+                        raise SnapshotOperationalIOError(
+                            f"Operational fstat error after Stage 5a re-hash on "
+                            f"{seg.segment_filename!r}: {exc}",
+                            reason_code="POST_PARSE_REHASH_IO_ERROR",
+                        ) from exc
                 finally:
                     _safe_close(check_fd)
+                if total < int(check_st.st_size):
+                    raise SnapshotOperationalIOError(
+                        f"Unexplained short read re-hashing private snapshot segment "
+                        f"{seg.segment_filename!r}: total={total} < fstat.st_size={check_st.st_size}",
+                        reason_code="POST_PARSE_REHASH_UNEXPLAINED_SHORT_READ",
+                    )
                 if (
                     total != seg.expected_size_bytes
                     or not hmac.compare_digest(sha_h.hexdigest(), seg.expected_sha256)
                     or not hmac.compare_digest(b2_h.hexdigest(), seg.expected_blake2b)
                 ):
-                    raise SnapshotIntegrityError(
-                        f"Post-parse auxiliary snapshot re-hash detected tampering on "
-                        f"{seg.segment_filename!r}"
+                    raise SnapshotArtifactIntegrityError(
+                        f"Post-parse auxiliary snapshot re-hash observed private snapshot "
+                        f"size/digest mismatch on {seg.segment_filename!r}",
+                        reason_code="SNAPSHOT_POST_PARSE_REHASH_MISMATCH",
                     )
             post_rehash_matched = True
 
