@@ -21,8 +21,6 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
-os.environ.setdefault("VESTARA_ALLOW_TEST_CRYPTO", "1")
-
 from vestara.case.db import CaseWorkspace
 from vestara.cli.main import main
 from vestara.common import ed25519
@@ -755,9 +753,9 @@ class TestF4RawAcquisitionSecurityConcurrencyAndRecovery(unittest.TestCase):
         real_get = ws.get_evidence
         call_count = {"n": 0}
 
-        def flipped_get(eid: str):
+        def flipped_get(eid: str, *, read_only: bool = False):
             call_count["n"] += 1
-            rec = real_get(eid)
+            rec = real_get(eid, read_only=read_only)
             if call_count["n"] == 2:
                 # Under lock: pretend row transitioned to e01
                 with ws.connect() as conn:
@@ -765,7 +763,7 @@ class TestF4RawAcquisitionSecurityConcurrencyAndRecovery(unittest.TestCase):
                         "UPDATE evidence_items SET image_format = 'e01' WHERE evidence_id = ?",
                         (eid,),
                     )
-                return real_get(eid)
+                return real_get(eid, read_only=read_only)
             return rec
 
         lock_free_at_e01_entry = {"acquired": False}
@@ -796,11 +794,11 @@ class TestF4RawAcquisitionSecurityConcurrencyAndRecovery(unittest.TestCase):
         snap_before = _snapshot_f4_case(ws.root_dir)
         call_count2 = {"n": 0}
 
-        def vanishing_get(eid: str):
+        def vanishing_get(eid: str, *, read_only: bool = False):
             call_count2["n"] += 1
             if call_count2["n"] == 2:
                 raise KeyError(f"Evidence {eid!r} vanished")
-            return real_get(eid)
+            return real_get(eid, read_only=read_only)
 
         with patch.object(ws, "get_evidence", side_effect=vanishing_get):
             with self.assertRaises(KeyError):

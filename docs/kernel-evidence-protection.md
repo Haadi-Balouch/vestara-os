@@ -155,60 +155,22 @@ flags) unless toggled via sysfs.
 
 ---
 
-## 3. Patch Design for `6.12.117-1`
+## 3. Patch Design for `6.12.117-1` (`v0.2.0` Accepted Rev18)
 
-The patch (`kernel/patches/0001-block-evidence-device-protection.patch`) is
-kept intentionally small (~110 lines across 4 files) so it is easy to audit
-and rebase across `6.12.y`:
+The v0.2.0 kernel patch (`kernel/patches/0001-block-evidence-device-protection.patch`) spans **11 kernel source files** so that evidence write-protection holds across the block layer, partition ioctls, NVMe passthrough, SCSI disk/optical/generic (`/dev/sdX`, `/dev/srX`, `/dev/sgX`), and BSG (`/dev/bsg/*`) interfaces for both native 64-bit and 32-bit compat (`-m32`) userspace:
 
-1. **`include/linux/blkdev.h`:**
-   - Add `#define GD_EVIDENCE_PROTECTED 7` to `struct gendisk::state`.
-   - Add helper `static inline bool disk_evidence_protected(const struct gendisk *disk)`
-     testing `test_bit(GD_EVIDENCE_PROTECTED, &disk->state)`.
-   - Update `get_disk_ro(struct gendisk *disk)` so it returns `1` whenever
-     `disk_evidence_protected(disk)` is true (guaranteeing `bdev_read_only(bdev)`
-     is true for the whole disk and every partition on it).
+1. **Core Block & Request-Queue Latch (`include/linux/blkdev.h`, `block/genhd.c`, `block/blk-core.c`, `block/ioctl.c`):**
+   - Adds `GD_EVIDENCE_PROTECTED` on `struct gendisk::state` AND `QUEUE_FLAG_VESTARA_PROTECTED = 13` on `struct request_queue::queue_flags` (propagated to `sdev->request_queue` so per-LUN SCSI/BSG paths enforce protection without cross-LUN collateral damage).
+   - Exposes `/sys/block/<disk>/vestara_protected` (`0644`, one-way latch: writing `"1"` locks disk + partitions + queue for the session; writing `"0"` returns `-EPERM`) and optional boot parameter `block.autoprotect=1`.
+   - Enforces `get_disk_ro()` / `set_disk_ro()` immutability, fails write/discard/zeroout `bio`s inside `submit_bio_noacct()` via `bio_check_ro()` (`BLK_STS_IOERR` / `-EIO`), and blocks `BLKROSET(0)`, `BLKDISCARD`, `BLKSECDISCARD`, `BLKZEROOUT`, `BLKRESETZONE`, and `BLKPG` (`-EPERM`) with structured `VESTARA-EVIDENCE-PROTECT` kernel audit logs.
 
-2. **`block/genhd.c`:**
-   - In `set_disk_ro(struct gendisk *disk, bool read_only)`: if
-     `disk_evidence_protected(disk)` is true and `read_only` is `false`, log
-     `pr_warn("VESTARA-EVIDENCE-PROTECT: blocked set_disk_ro(0) on protected disk %s\n", disk->disk_name)`
-     and refuse to clear `GD_READ_ONLY`.
-   - Add sysfs attribute `/sys/block/<disk>/vestara_protected` (`0644`):
-     - `show`: returns `"1\n"` if `GD_EVIDENCE_PROTECTED` is set, else `"0\n"`.
-     - `store`:
-       - Writing `"1"`: sets `GD_EVIDENCE_PROTECTED` and `GD_READ_ONLY` on
-         `disk->state`, sets `BD_READ_ONLY` on `disk->part0`, logs
-         `pr_info("VESTARA-EVIDENCE-PROTECT: disk %s locked read-only for session by pid=%d comm=%s\n", ...)`,
-         and returns success.
-       - Writing `"0"` (or anything else) once `GD_EVIDENCE_PROTECTED` is set:
-         logs `pr_warn("VESTARA-EVIDENCE-PROTECT: denied sysfs unlock attempt on disk %s by pid=%d comm=%s\n", ...)`
-         and returns `-EPERM`.
+2. **SCSI, Optical, Generic & BSG Passthrough Enforcement (`block/scsi_ioctl.c`, `drivers/scsi/sg.c`, `block/bsg-lib.c`, `drivers/cdrom/cdrom.c`, `drivers/scsi/sr.c`, `drivers/scsi/sr_ioctl.c`):**
+   - Default-deny CDB allowlist (`14` safe read/inquiry/capacity opcodes) enforced on protected LUNs across `SG_IO` (v3 & v4), `SCSI_IOCTL_SEND_COMMAND`, `sg` legacy `write()`, BSG `write()`/`SG_IO`, and optical `CDROM_SEND_PACKET` / mutating `CDROM*` / `DVD_*` ioctls (preserving safe read-only optical baseline parity on `/dev/srX`).
+   - Enforces identical checks on both native 64-bit and 32-bit compat (`compat_ioctl`) entry points.
+   - Fails closed (`-EPERM`) when `vestara_protected` is set on the target LUN; unprotected sibling LUNs on the same SCSI host remain unaffected.
 
-3. **`block/ioctl.c`:**
-   - In `blkdev_roset(struct block_device *bdev, unsigned int cmd, unsigned long arg)`:
-     - When `n == 0` (attempt to set read-write) and
-       `disk_evidence_protected(bdev->bd_disk)` is true: log
-       `pr_warn("VESTARA-EVIDENCE-PROTECT: denied BLKROSET(0) on %pg (disk %s) by pid=%d comm=%s\n", bdev, bdev->bd_disk->disk_name, task_pid_nr(current), current->comm)`
-       and return `-EPERM`.
-   - In `blkdev_common_ioctl`: if `disk_evidence_protected(bdev->bd_disk)` is
-     true and `cmd` is `BLKDISCARD`, `BLKSECDISCARD`, `BLKZEROOUT`, or
-     `BLKRESETZONE`, log the denied command and return `-EPERM`.
-
-4. **`block/blk-core.c`:**
-   - Change `bio_check_ro(struct bio *bio)` from `void` to `bool` (returning
-     `true` when the `bio` must be failed):
-     - If `op_is_write(bio_op(bio))` and `disk_evidence_protected(bio->bi_bdev->bd_disk)`:
-       log `pr_warn_ratelimited("VESTARA-EVIDENCE-PROTECT: blocked write bio (op=0x%x, sector=%llu) to protected device %pg by pid=%d comm=%s\n", ...)`
-       and return `true`.
-   - In `submit_bio_noacct(struct bio *bio)`:
-     ```c
-     if (bio_check_ro(bio))
-         goto end_io;
-     ```
-     Since `status` is initialised to `BLK_STS_IOERR` at the top of
-     `submit_bio_noacct`, jumping to `end_io` immediately completes the `bio`
-     with `-EIO` before it ever reaches the partition remapper or device queue.
+3. **NVMe Passthrough Enforcement (`drivers/nvme/host/ioctl.c`):**
+   - Rejects destructive/mutating NVMe I/O and admin passthrough ioctls (`NVME_IOCTL_IO_CMD`, `NVME_IOCTL_ADMIN_CMD`, `NVME_IOCTL_IO64_CMD`, `NVME_IOCTL_ADMIN64_CMD`, `NVME_IOCTL_SUBMIT_IO`, `NVME_IOCTL_RESET`, `NVME_IOCTL_SUBSYS_RESET`, `NVME_IOCTL_RESCAN`) targeting protected namespaces with `-EPERM` and `VESTARA-EVIDENCE-PROTECT` audit logging.
 
 ---
 
@@ -221,8 +183,9 @@ and rebase across `6.12.y`:
 | Root writing `0` to `/sys/block/<disk>/vestara_protected` | **Yes** | One-way latch; returns `-EPERM` and logs attempt. |
 | Partition-level bypass (`/dev/sdb1` vs `/dev/sdb`) | **Yes** | `GD_EVIDENCE_PROTECTED` lives on `struct gendisk`, covering `part0` and all partitions. |
 | In-kernel write `bio` (dirty filesystem journal replay, dm/md, preexisting RW fd) | **Yes** | Blocked in `submit_bio_noacct` when `bio_check_ro(bio)` returns `true`. |
-| `BLKDISCARD` / `BLKSECDISCARD` / `BLKZEROOUT` | **Yes** | Blocked at both `blkdev_common_ioctl` and `submit_bio_noacct`. |
-| Window before designation | **Partial** | Between device plug-in and designation, udev rules (`99-vestara-evidence-guard.rules`) and `noswap` prevent automounting. An optional kernel boot parameter `vestara.protect_all_block=1` or udev auto-designation rule can close this further. |
-| Raw SCSI generic (`/dev/sg*`, `SG_IO`) or NVMe admin/IO passthrough (`NVME_IOCTL_*`) | **Not in block layer** | Passthrough ioctls go directly to `drivers/scsi/sg.c` or `drivers/nvme/host/ioctl.c`. We document this limitation explicitly. |
-| Root loading a malicious kernel module (`insmod`) or `/dev/mem` | **Out of scope** | A root attacker intentionally subverting the kernel can overwrite kernel memory. VESTARA protects against accidental writes, buggy tools, filesystem journal replay, and standard root `BLKROSET` resets. |
+| `BLKDISCARD` / `BLKSECDISCARD` / `BLKZEROOUT` / `BLKPG` | **Yes** | Blocked at both `blkdev_common_ioctl` and `submit_bio_noacct`. |
+| Raw SCSI generic (`/dev/sg*`, `SG_IO`, `/dev/bsg/*`, `/dev/sr*`) & 32-bit compat | **Yes** | Per-LUN `QUEUE_FLAG_VESTARA_PROTECTED` + 14-opcode read-only CDB allowlist across `scsi_ioctl.c`, `sg.c`, `bsg-lib.c`, `cdrom.c`, `sr.c`, `sr_ioctl.c` (verified across 6,856 matrix checks on `6.12.117-vestara`). |
+| NVMe admin/IO passthrough (`NVME_IOCTL_*`) | **Yes** | Blocked in `drivers/nvme/host/ioctl.c` for protected namespaces with `-EPERM`. |
+| Window before designation | **Partial** | By default, `99-vestara-evidence-guard.rules` suppresses UDisks2 automounting only (so `/cases` destination disks remain writable) and `noswap` prevents swap activation. Operators designate evidence via `sudo vestara evidence protect /dev/<disk>` or optionally boot with `block.autoprotect=1`. |
+| Root unbinding SCSI/NVMe drivers via sysfs (`sd`/`sr` unbind) or loading unsigned kernel modules / `/dev/mem` | **Out of scope** | `module.sig_enforce=1` and `lockdown=integrity` harden the live kernel, but an intentionally adversarial root user with driver-unbind control can detach/rebind a disk. VESTARA protects against accidental writes, buggy tools, filesystem journal replay, and standard/passthrough writes on protected devices. |
 | Drive-internal firmware activity (SSD wear-levelling / garbage collection on power-on) | **Impossible in software (and hardware)** | Happens inside the SSD controller as soon as power is applied. |

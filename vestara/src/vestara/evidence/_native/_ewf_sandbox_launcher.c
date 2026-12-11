@@ -1106,6 +1106,23 @@ static void setup_pivot_root_and_exec(const launcher_config_t *cfg) {
 
     clear_caps_and_lockdown();
 
+    /* Re-apply PR_SET_PDEATHSIG(SIGKILL) strictly AFTER UID/GID drop and
+     * PR_SET_DUMPABLE=0 because Linux commit_creds() clears current->pdeath_signal
+     * on credential transitions (F6). Verify via PR_GET_PDEATHSIG before execve().
+     */
+    if (prctl(PR_SET_PDEATHSIG, (unsigned long)SIGKILL, 0UL, 0UL, 0UL) != 0) {
+        die_errno("prctl(PR_SET_PDEATHSIG, SIGKILL)");
+    }
+    {
+        int pdeath_sig = 0;
+        if (prctl(PR_GET_PDEATHSIG, (unsigned long)&pdeath_sig, 0UL, 0UL, 0UL) != 0) {
+            die_errno("prctl(PR_GET_PDEATHSIG)");
+        }
+        if (pdeath_sig != SIGKILL) {
+            die_msg("PR_GET_PDEATHSIG verification failed (got %d, expected %d)", pdeath_sig, SIGKILL);
+        }
+    }
+
     /* Enforce resource limits immediately prior to execve(). */
     set_strict_rlimit(RLIMIT_CORE, 0, "setrlimit(RLIMIT_CORE)");
     set_strict_rlimit(RLIMIT_FSIZE, 0, "setrlimit(RLIMIT_FSIZE)");

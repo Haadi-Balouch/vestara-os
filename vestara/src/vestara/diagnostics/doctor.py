@@ -70,6 +70,8 @@ class DiagnosticReport:
     ewf_tools: dict[str, dict[str, Any]] = field(default_factory=dict)
     legacy_shadow_paths: list[str] = field(default_factory=list)
     e01_runtime_ready: bool = False
+    kernel_autoprotect_enabled: bool | None = None
+    udev_guard_policy: str = "MISSING"
 
     @property
     def healthy(self) -> bool:
@@ -83,10 +85,12 @@ class DiagnosticReport:
             "kernel_release": self.kernel_release,
             "is_vestara_kernel": self.is_vestara_kernel,
             "kernel_protection_sysfs_present": self.kernel_protection_sysfs_present,
+            "kernel_autoprotect_enabled": self.kernel_autoprotect_enabled,
             "kernel_module_sig_enforced": self.kernel_module_sig_enforced,
             "kernel_lockdown_mode": self.kernel_lockdown_mode,
             "swap_disabled": self.swap_disabled,
             "udev_guard_rules_present": self.udev_guard_rules_present,
+            "udev_guard_policy": self.udev_guard_policy,
             "production_crypto_available": self.production_crypto_available,
             "key_store_dir": self.key_store_dir,
             "trusted_keys_count": self.trusted_keys_count,
@@ -449,7 +453,29 @@ def run_system_diagnostics(
             swap_disabled = False
             warnings.append("Active swap devices detected in /proc/swaps!")
 
+    autoprotect_file = sysfs_root / "module" / "block" / "parameters" / "autoprotect"
+    kernel_autoprotect_enabled: bool | None = None
+    if autoprotect_file.is_file():
+        raw_ap = autoprotect_file.read_text(encoding="utf-8", errors="replace").strip()
+        if raw_ap in {"Y", "y", "1"}:
+            kernel_autoprotect_enabled = True
+        elif raw_ap in {"N", "n", "0"}:
+            kernel_autoprotect_enabled = False
+
     udev_present = udev_rules_path.is_file()
+    udev_guard_policy = "MISSING"
+    if udev_present:
+        udev_text = udev_rules_path.read_text(encoding="utf-8", errors="replace")
+        has_udisks = "UDISKS_AUTO" in udev_text or "UDISKS_IGNORE" in udev_text
+        has_kernel_lock = "vestara_protected" in udev_text and (
+            "ATTR{vestara_protected}" in udev_text or "RUN+=" in udev_text
+        )
+        if has_kernel_lock:
+            udev_guard_policy = "UDISKS_AND_KERNEL_AUTOLOCK"
+        elif has_udisks:
+            udev_guard_policy = "UDISKS_AUTOMOUNT_SUPPRESSION_ONLY"
+        else:
+            udev_guard_policy = "CUSTOM"
     if not HAS_CRYPTOGRAPHY:
         warnings.append(
             "python3-cryptography C backend is not installed; production signing will fail closed."
@@ -563,4 +589,6 @@ def run_system_diagnostics(
         ewf_tools=tools_info,
         legacy_shadow_paths=legacy_shadows,
         e01_runtime_ready=e01_ready,
+        kernel_autoprotect_enabled=kernel_autoprotect_enabled,
+        udev_guard_policy=udev_guard_policy,
     )

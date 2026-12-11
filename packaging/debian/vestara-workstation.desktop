@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=VESTARA Forensic Workstation
+Comment=Local-only (127.0.0.1) Digital Forensics & Incident Response Workstation
+Exec=/usr/bin/vestara workstation --cases-root /cases --port 8484 --open-browser
+Terminal=true
+Categories=System;Security;Utility;
+Keywords=forensics;dfir;vestara;evidence;custody;
+StartupNotify=true

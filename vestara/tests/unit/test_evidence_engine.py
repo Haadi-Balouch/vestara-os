@@ -12,8 +12,6 @@ import shutil
 import tempfile
 import unittest
 
-os.environ.setdefault("VESTARA_ALLOW_TEST_CRYPTO", "1")
-
 from vestara.case.db import CaseWorkspace
 from vestara.cli.main import main
 from vestara.common.ed25519 import (
@@ -260,7 +258,7 @@ class TestCaseCustodyVerifyAndManifest(unittest.TestCase):
             src_disk = root / "suspect-usb.img"
             src_disk.write_bytes(b"EXT4_SUPERBLOCK_AND_EVIDENCE_DATA\n" * 256)
 
-            ws, _ = CaseWorkspace.initialize(
+            ws, kp = CaseWorkspace.initialize(
                 root_dir=case_dir,
                 case_id="CASE-2026-001",
                 examiner="Abdul Haadi",
@@ -277,9 +275,23 @@ class TestCaseCustodyVerifyAndManifest(unittest.TestCase):
             )
             self.assertEqual(rec.verification_status, "VERIFIED_AT_ACQUISITION")
 
-            # Verify intact image passes
+            # F5: Before trusting the signer key, verification must fail closed with CUSTODY_TRUST_FAILURE
+            untrusted_report = verify_evidence_image(ws, "EV-USB-01", actor="Abdul Haadi")
+            self.assertFalse(untrusted_report.passed)
+            self.assertEqual(untrusted_report.verification_status, "CUSTODY_TRUST_FAILURE")
+            self.assertFalse(untrusted_report.custody_mutated)
+            self.assertIsNone(untrusted_report.custody_seq)
+
+            # Trust the case signer key in the isolated TrustedKeyStore
+            from vestara.common.ed25519 import TrustedKeyStore
+            TrustedKeyStore(ws.private_key_store_dir).add_key(
+                kp.public_key_hex, label="Examiner Key"
+            )
+
+            # Verify intact image passes with authenticated custody
             ok_report = verify_evidence_image(ws, "EV-USB-01", actor="Abdul Haadi")
             self.assertTrue(ok_report.passed)
+            self.assertTrue(ok_report.authenticated_custody)
             self.assertEqual(ok_report.mismatches, [])
 
             # Create a modified copy (1 byte flipped) and verify VESTARA detects tampering
@@ -391,6 +403,22 @@ class TestCaseCustodyVerifyAndManifest(unittest.TestCase):
                             "Test Disk",
                         ]
                     ),
+                    0,
+                )
+                # F5: Before trusting the case signer key, both evidence verify and custody verify fail closed (exit 4)
+                self.assertEqual(
+                    main(["evidence", "verify", str(case_dir), "EV-1"]),
+                    4,
+                )
+                self.assertEqual(
+                    main(["custody", "verify", str(case_dir)]),
+                    4,
+                )
+                # Register the case public key in the trusted key store
+                pub_files = list((case_dir / "keys").glob("*.ed25519.pub"))
+                self.assertEqual(len(pub_files), 1)
+                self.assertEqual(
+                    main(["trust", "add", str(pub_files[0]), "--label", "CLI Examiner"]),
                     0,
                 )
                 self.assertEqual(

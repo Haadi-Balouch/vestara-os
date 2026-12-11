@@ -29,8 +29,6 @@ import threading
 import unittest
 from unittest.mock import patch
 
-os.environ.setdefault("VESTARA_ALLOW_TEST_CRYPTO", "1")
-
 from vestara.case.db import CaseWorkspace
 from vestara.case import migration as mig_mod
 from vestara.case.migration import (

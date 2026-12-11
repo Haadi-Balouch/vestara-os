@@ -4,8 +4,10 @@
 # Prevent desktop/udisks2/systemd automounters from ever auto-mounting or
 # probing attached block devices read-write.
 #
-# Note: This is a userspace udev policy layered on top of the VESTARA kernel
-# Evidence Device Protection patch. Neither is equivalent to a validated
-# hardware write blocker (see /usr/share/doc/vestara/limitations.md).
+# Note: This udev policy suppresses UDisks2/desktop automounting ONLY. It does
+# NOT automatically write-lock hotplugged block devices; designate evidence
+# disks explicitly with `sudo vestara evidence protect /dev/<disk>` (or boot
+# with optional `block.autoprotect=1`). Neither is equivalent to a validated
+# hardware write blocker (see /usr/share/doc/vestara-tools/limitations.md).
 
 SUBSYSTEM=="block", ENV{UDISKS_AUTO}="0", ENV{UDISKS_IGNORE}="1"

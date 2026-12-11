@@ -28,9 +28,6 @@ from unittest import mock
 from vestara.case.db import CaseWorkspace
 from vestara.cli.main import main as cli_main
 from vestara.common.ed25519 import HAS_CRYPTOGRAPHY, SigningKeyPair, TrustedKeyStore
-
-if not HAS_CRYPTOGRAPHY and sys.platform != "linux":
-    os.environ.setdefault("VESTARA_ALLOW_TEST_CRYPTO", "1")
 from vestara.common.time import utc_now_iso
 from vestara.evidence.capacity import (
     DEFAULT_SEGMENT_BYTES,

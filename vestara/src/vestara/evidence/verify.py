@@ -42,7 +42,7 @@ from vestara.case.migration import (
 from vestara.common.ed25519 import TrustedKeyStore
 from vestara.common.hashing import DEFAULT_CHUNK_SIZE, FileHashes, hash_fd, hash_file
 from vestara.common.time import utc_now_iso
-from vestara.evidence.custody import CustodyChain
+from vestara.evidence.custody import STATUS_VALID_AND_TRUSTED, CustodyChain
 from vestara.evidence.durability import (
     CaseLifecycleLock,
     MAX_QUARANTINE_NONCE_ATTEMPTS,
@@ -662,24 +662,30 @@ def _quarantine_part_windows(
     return retained_name, p_hashes
 
 
+STATUS_CUSTODY_TRUST_FAILURE = "CUSTODY_TRUST_FAILURE"
+SUMMARY_FAILED_CUSTODY_TRUST = "VERIFICATION_FAILED_CUSTODY_TRUST"
+
+
 @dataclass(frozen=True)
 class EvidenceVerificationReport:
     evidence_id: str
     image_path: str
     passed: bool
     expected_size_bytes: int
-    actual_size_bytes: int
+    actual_size_bytes: int | None
     expected_sha256: str
-    actual_sha256: str
+    actual_sha256: str | None
     expected_blake2b: str
-    actual_blake2b: str
+    actual_blake2b: str | None
     verified_at: str
-    custody_seq: int
+    custody_seq: int | None
     mismatches: list[str]
     verification_status: str = STATUS_VERIFIED_OK
     provenance_source: str | None = None
     authenticated_custody: bool = False
     verification_summary: str = ""
+    custody_mutated: bool = True
+    audit_persistence: str = "COMMITTED"
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -690,6 +696,8 @@ class EvidenceVerificationReport:
             "provenance_source": self.provenance_source,
             "authenticated_custody": self.authenticated_custody,
             "verification_summary": self.verification_summary,
+            "custody_mutated": self.custody_mutated,
+            "audit_persistence": self.audit_persistence,
             "expected_size_bytes": self.expected_size_bytes,
             "actual_size_bytes": self.actual_size_bytes,
             "expected_sha256": self.expected_sha256,
@@ -1258,18 +1266,23 @@ def acquire_into_case(
             pass
 
 
-def _is_migrated_legacy_raw_record(workspace: CaseWorkspace, evidence_id: Any) -> bool:
+def _is_migrated_legacy_raw_record(
+    workspace: CaseWorkspace,
+    evidence_id: Any,
+    *,
+    read_only: bool = True,
+) -> bool:
     """Read-only compatibility check permitting pre-v0.2.0 migrated raw DB IDs only."""
     if type(evidence_id) is not str or not evidence_id or "\x00" in evidence_id:
         return False
     try:
-        rec = workspace.get_evidence(evidence_id)
+        rec = workspace.get_evidence(evidence_id, read_only=read_only)
     except Exception:
         return False
     if rec.image_format != "raw":
         return False
     try:
-        segments = workspace.list_evidence_segments(evidence_id)
+        segments = workspace.list_evidence_segments(evidence_id, read_only=read_only)
     except Exception:
         return False
     return bool(segments) and all(
@@ -1291,6 +1304,8 @@ def verify_evidence_image(
     expected_shim_sha256: str | None = None,
     verify_scratch_dir: str | os.PathLike[str] | None = None,
     blocking_lock: bool = True,
+    read_only: bool = False,
+    allow_untrusted_key: bool = False,
     _allow_unprivileged_userns_test_mode: bool = False,
     _python_src_override: str | os.PathLike[str] | None = None,
 ) -> Any:
@@ -1300,15 +1315,21 @@ def verify_evidence_image(
     Stages 0–5 isolated verification orchestrator (`verify_e01_evidence()`).
 
     For workspace-managed raw evidence (`image_path_override is None`), serializes under
-    `CaseLifecycleLock`, re-reads the evidence record under the lock (releasing the raw lock before
-    any E01 re-dispatch to prevent self-deadlock), opens the file using descriptor-relative,
-    symlink-safe traversal rooted at `workspace.evidence_dir` (never interpolating `evidence_id`
-    into a path), and verifies `fstat()` before hashing through the open descriptor. Preserves
-    original historical hashes and `evidence_segments.provenance_source` (never promoting
-    `MIGRATED_RAW_DB_ONLY_UNVERIFIED` to authenticated custody provenance).
+    `CaseLifecycleLock` (unless `read_only=True`), re-reads the evidence record under the lock
+    (releasing the raw lock before any E01 re-dispatch to prevent self-deadlock), verifies
+    custody chain signer trust (failing closed with non-mutating `CUSTODY_TRUST_FAILURE` unless
+    `allow_untrusted_key=True`), opens the file using descriptor-relative, symlink-safe traversal
+    rooted at `workspace.evidence_dir` (never interpolating `evidence_id` into a path), and
+    verifies `fstat()` before hashing through the open descriptor. When `read_only=True`,
+    performs full cryptographic and image verification strictly read-only without requiring the
+    private Ed25519 signing key or mutating SQLite/custody.
     """
     if type(blocking_lock) is not bool:
         raise RawAcquisitionInputError(f"blocking_lock must be a bool: {blocking_lock!r}")
+    if type(read_only) is not bool:
+        raise RawAcquisitionInputError(f"read_only must be a bool: {read_only!r}")
+    if type(allow_untrusted_key) is not bool:
+        raise RawAcquisitionInputError(f"allow_untrusted_key must be a bool: {allow_untrusted_key!r}")
     if type(actor) is not str or not actor.strip():
         raise RawAcquisitionInputError("actor must be a non-empty string")
     if type(evidence_id) is not str or not evidence_id or "\x00" in evidence_id:
@@ -1336,6 +1357,7 @@ def verify_evidence_image(
             expected_launcher_sha256=expected_launcher_sha256,
             expected_shim_sha256=expected_shim_sha256,
             verify_scratch_dir=verify_scratch_dir,
+            read_only=read_only,
             _allow_unprivileged_userns_test_mode=_allow_unprivileged_userns_test_mode,
             _python_src_override=_python_src_override,
         )
@@ -1343,7 +1365,7 @@ def verify_evidence_image(
     # Retrieve existing record FIRST so E01 dispatch preserves existing E01 ID grammar
     # without applying the raw-specific `validate_raw_evidence_id()` check.
     try:
-        rec = workspace.get_evidence(evidence_id)
+        rec = workspace.get_evidence(evidence_id, read_only=read_only)
     except KeyError:
         from vestara.evidence.durability import list_evidence_dir_safe
 
@@ -1362,11 +1384,13 @@ def verify_evidence_image(
         return _dispatch_e01()
 
     dispatch_to_e01 = False
-    lock = CaseLifecycleLock(workspace.root_dir)
-    lock.acquire(blocking=blocking_lock)
+    lock: CaseLifecycleLock | None = None
+    if not read_only:
+        lock = CaseLifecycleLock(workspace.root_dir)
+        lock.acquire(blocking=blocking_lock)
     try:
         # Re-read under CaseLifecycleLock to eliminate pre-lock TOCTOU races.
-        rec = workspace.get_evidence(evidence_id)
+        rec = workspace.get_evidence(evidence_id, read_only=read_only)
         if rec.image_format == "e01":
             dispatch_to_e01 = True
         else:
@@ -1375,7 +1399,7 @@ def verify_evidence_image(
             try:
                 validate_raw_evidence_id(evidence_id)
             except UnsafeEvidencePathError:
-                if not _is_migrated_legacy_raw_record(workspace, evidence_id):
+                if not _is_migrated_legacy_raw_record(workspace, evidence_id, read_only=True):
                     raise
             if rec.image_format != "raw":
                 raise RawAcquisitionStateError(
@@ -1389,10 +1413,88 @@ def verify_evidence_image(
                     f"Refusing to verify evidence {evidence_id!r}: status is {rec.verification_status}"
                 )
 
-            segments = workspace.list_evidence_segments(evidence_id)
+            segments = workspace.list_evidence_segments(evidence_id, read_only=read_only)
             segment = segments[0] if segments else None
             provenance_source = segment.provenance_source if segment is not None else None
             mismatches: list[str] = []
+
+            # Stage 1 (F5 parity with E01): Authenticate per-evidence custody binding &
+            # TrustedKeyStore signer trust BEFORE reading image bytes or mutating DB/custody!
+            custody_authenticated = False
+            if image_path_override is None and provenance_source in (
+                PROVENANCE_MIGRATED_CUSTODY_MATCHED,
+                PROVENANCE_ACQUISITION_SIGNED,
+            ):
+                assert segment is not None
+                effective_store = trust_store or TrustedKeyStore(workspace.private_key_store_dir)
+                with workspace.connect_readonly() as ro_conn:
+                    chain = CustodyChain(ro_conn)
+                    c_res = chain.verify_chain(
+                        trusted_pubkey=trusted_pubkey,
+                        trust_store=effective_store,
+                    )
+                    acq_entries = [
+                        {"seq": e.seq, "action": e.action, "details": e.details}
+                        for e in chain.list_entries()
+                        if e.action == "EVIDENCE_ACQUIRED" and e.evidence_id == evidence_id
+                    ]
+
+                if not allow_untrusted_key and (
+                    not c_res.valid
+                    or not c_res.trusted_signer
+                    or c_res.status != STATUS_VALID_AND_TRUSTED
+                ):
+                    trust_errors = [
+                        f"Custody signer trust verification failed (status={c_res.status}, "
+                        f"trusted_signer={c_res.trusted_signer})"
+                    ]
+                    trust_errors.extend(c_res.errors)
+                    return EvidenceVerificationReport(
+                        evidence_id=evidence_id,
+                        image_path=str(
+                            workspace.root_dir
+                            / (segment.segment_relpath or rec.container_relpath or rec.image_path)
+                        ),
+                        passed=False,
+                        expected_size_bytes=rec.size_bytes,
+                        actual_size_bytes=None,
+                        expected_sha256=rec.sha256,
+                        actual_sha256=None,
+                        expected_blake2b=rec.blake2b,
+                        actual_blake2b=None,
+                        verified_at=utc_now_iso(),
+                        custody_seq=None,
+                        mismatches=trust_errors,
+                        verification_status=STATUS_CUSTODY_TRUST_FAILURE,
+                        provenance_source=provenance_source,
+                        authenticated_custody=False,
+                        verification_summary=SUMMARY_FAILED_CUSTODY_TRUST,
+                        custody_mutated=False,
+                        audit_persistence="NOT_APPLICABLE",
+                    )
+
+                custody_authenticated, binding_mismatches = verify_acquired_custody_binding(
+                    evidence_id=evidence_id,
+                    item_sha256=rec.sha256,
+                    item_blake2b=rec.blake2b,
+                    item_size_bytes=rec.size_bytes,
+                    segment_sha256=segment.sha256,
+                    segment_blake2b=segment.blake2b,
+                    segment_size_bytes=segment.size_bytes,
+                    custody_res=c_res,
+                    acquired_entries=acq_entries,
+                    require_trusted_chain=(not allow_untrusted_key),
+                )
+                mismatches.extend(binding_mismatches)
+            elif image_path_override is None and segment is not None:
+                if (
+                    segment.sha256 != rec.sha256
+                    or segment.blake2b != rec.blake2b
+                    or segment.size_bytes != rec.size_bytes
+                ):
+                    mismatches.append(
+                        f"evidence_items and evidence_segments metadata disagree for {evidence_id!r}"
+                    )
 
             if image_path_override is not None:
                 target_path = Path(image_path_override)
@@ -1430,49 +1532,6 @@ def verify_evidence_image(
                     f"blake2b mismatch: expected {rec.blake2b}, actual {actual.blake2b}"
                 )
 
-            # Authenticate per-evidence custody binding for custody-backed provenance;
-            # DB-only provenance is NEVER authenticated custody (F1).
-            custody_authenticated = False
-            if image_path_override is None and provenance_source in (
-                PROVENANCE_MIGRATED_CUSTODY_MATCHED,
-                PROVENANCE_ACQUISITION_SIGNED,
-            ):
-                assert segment is not None
-                effective_store = trust_store or TrustedKeyStore(workspace.private_key_store_dir)
-                with workspace.connect() as conn:
-                    chain = CustodyChain(conn)
-                    c_res = chain.verify_chain(
-                        trusted_pubkey=trusted_pubkey,
-                        trust_store=effective_store,
-                    )
-                    acq_entries = [
-                        {"seq": e.seq, "action": e.action, "details": e.details}
-                        for e in chain.list_entries()
-                        if e.action == "EVIDENCE_ACQUIRED" and e.evidence_id == evidence_id
-                    ]
-                custody_authenticated, binding_mismatches = verify_acquired_custody_binding(
-                    evidence_id=evidence_id,
-                    item_sha256=rec.sha256,
-                    item_blake2b=rec.blake2b,
-                    item_size_bytes=rec.size_bytes,
-                    segment_sha256=segment.sha256,
-                    segment_blake2b=segment.blake2b,
-                    segment_size_bytes=segment.size_bytes,
-                    custody_res=c_res,
-                    acquired_entries=acq_entries,
-                    require_trusted_chain=(provenance_source == PROVENANCE_MIGRATED_CUSTODY_MATCHED),
-                )
-                mismatches.extend(binding_mismatches)
-            elif image_path_override is None and segment is not None:
-                if (
-                    segment.sha256 != rec.sha256
-                    or segment.blake2b != rec.blake2b
-                    or segment.size_bytes != rec.size_bytes
-                ):
-                    mismatches.append(
-                        f"evidence_items and evidence_segments metadata disagree for {evidence_id!r}"
-                    )
-
             passed = len(mismatches) == 0
             if not passed:
                 custody_authenticated = False
@@ -1494,6 +1553,28 @@ def verify_evidence_image(
                     else SUMMARY_PHYSICAL_WITHOUT_CUSTODY
                 )
                 action = "EVIDENCE_VERIFY_PASS"
+
+            if read_only:
+                return EvidenceVerificationReport(
+                    evidence_id=evidence_id,
+                    image_path=str(target_path),
+                    passed=passed,
+                    expected_size_bytes=rec.size_bytes,
+                    actual_size_bytes=actual.size_bytes,
+                    expected_sha256=rec.sha256,
+                    actual_sha256=actual.sha256,
+                    expected_blake2b=rec.blake2b,
+                    actual_blake2b=actual.blake2b,
+                    verified_at=verified_at,
+                    custody_seq=None,
+                    mismatches=mismatches,
+                    verification_status=new_status,
+                    provenance_source=provenance_source,
+                    authenticated_custody=custody_authenticated,
+                    verification_summary=verification_summary,
+                    custody_mutated=False,
+                    audit_persistence="READ_ONLY_SKIPPED",
+                )
 
             kp = workspace.load_signing_keypair()
 
@@ -1558,9 +1639,12 @@ def verify_evidence_image(
                 provenance_source=provenance_source,
                 authenticated_custody=custody_authenticated,
                 verification_summary=verification_summary,
+                custody_mutated=True,
+                audit_persistence="COMMITTED",
             )
     finally:
-        lock.release()
+        if lock is not None:
+            lock.release()
 
     if dispatch_to_e01:
         return _dispatch_e01()

@@ -38,11 +38,6 @@ import tempfile
 import time
 import unittest
 
-from vestara.common import ed25519 as _ed25519_mod
-
-if not _ed25519_mod.HAS_CRYPTOGRAPHY:
-    os.environ.setdefault("VESTARA_ALLOW_TEST_CRYPTO", "1")
-
 from vestara.case.db import CaseWorkspace
 from vestara.common.ed25519 import SigningKeyPair, TrustedKeyStore
 from vestara.common.hashing import blake2b_256_hex, canonical_json_bytes, sha256_hex
@@ -1272,9 +1267,6 @@ class TestConcurrencyAndSeparateProcessSigkill(_BaseCommitRecoveryTestCase):
 import json, os, sys
 from pathlib import Path
 sys.path.insert(0, {src_root!r})
-from vestara.common import ed25519
-if not ed25519.HAS_CRYPTOGRAPHY:
-    os.environ.setdefault("VESTARA_ALLOW_TEST_CRYPTO", "1")
 from vestara.common.ed25519 import SigningKeyPair, TrustedKeyStore
 from vestara.evidence.commit_recovery import recover_interrupted_acquisitions
 

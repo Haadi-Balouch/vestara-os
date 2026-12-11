@@ -259,7 +259,7 @@ class CorrelationEngine:
         return events, findings
 
     def load_timeline(self) -> list[TimelineEvent]:
-        with self.workspace.connect() as conn:
+        with self.workspace.connect_readonly() as conn:
             rows = conn.execute(
                 "SELECT * FROM timeline_events ORDER BY timestamp ASC, event_id ASC"
             ).fetchall()
@@ -280,7 +280,7 @@ class CorrelationEngine:
         ]
 
     def load_findings(self) -> list[CorrelationFinding]:
-        with self.workspace.connect() as conn:
+        with self.workspace.connect_readonly() as conn:
             rows = conn.execute(
                 "SELECT * FROM correlation_findings ORDER BY first_seen ASC, finding_id ASC"
             ).fetchall()

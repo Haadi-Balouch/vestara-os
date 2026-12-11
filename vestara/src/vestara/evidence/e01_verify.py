@@ -41,7 +41,7 @@ import sqlite3
 import sys
 from typing import Any, Callable, Mapping
 
-from vestara.case.db import CaseWorkspace
+from vestara.case.db import CaseWorkspace, open_readonly_sqlite_checked
 from vestara.common.ed25519 import SigningKeyPair, TrustedKeyStore
 from vestara.common.time import utc_now_iso
 from vestara.evidence.commit_recovery import (
@@ -147,9 +147,10 @@ class E01VerifyOutcome(str, Enum):
 
 
 class AuditPersistenceOutcome(str, Enum):
-    """Strict three-valued (+ pre-write) outcome for durable verification audit persistence."""
+    """Strict three-valued (+ pre-write / read-only) outcome for durable verification audit persistence."""
 
     NOT_APPLICABLE = "NOT_APPLICABLE"
+    READ_ONLY_SKIPPED = "READ_ONLY_SKIPPED"
     NO_WRITE_ATTEMPTED = "NO_WRITE_ATTEMPTED"
     CONFIRMED_COMMITTED = "CONFIRMED_COMMITTED"
     CONFIRMED_ROLLED_BACK = "CONFIRMED_ROLLED_BACK"
@@ -243,18 +244,17 @@ class E01VerificationReport:
 # ---------------------------------------------------------------------------
 
 
-def _open_readonly_sqlite(db_path: Path, *, busy_timeout_ms: int = 5000) -> sqlite3.Connection:
-    if not db_path.is_file():
-        raise FileNotFoundError(f"Case database does not exist: {db_path}")
-    uri = db_path.resolve().as_uri() + "?mode=ro"
-    conn = sqlite3.connect(uri, uri=True, isolation_level=None)
-    conn.row_factory = sqlite3.Row
-    try:
-        conn.execute(f"PRAGMA busy_timeout = {int(busy_timeout_ms)};")
-        return conn
-    except Exception:
-        conn.close()
-        raise
+def _open_readonly_sqlite(
+    db_path: Path,
+    *,
+    busy_timeout_ms: int = 5000,
+    allow_immutable_fallback: bool = False,
+) -> sqlite3.Connection:
+    return open_readonly_sqlite_checked(
+        db_path,
+        busy_timeout_ms=busy_timeout_ms,
+        allow_immutable_fallback=allow_immutable_fallback,
+    )
 
 
 def _assert_journal_mode_wal(conn: sqlite3.Connection, *, context: str) -> None:
@@ -1156,6 +1156,7 @@ def verify_e01_evidence(
     worker_uid: int = DEFAULT_WORKER_UID,
     worker_gid: int = DEFAULT_WORKER_GID,
     rehash_snapshot_post_parse: bool = True,
+    read_only: bool = False,
     _allow_unprivileged_userns_test_mode: bool = False,
     _python_src_override: str | os.PathLike[str] | None = None,
     _after_orig_open_hook: Callable[[Path, str], None] | None = None,
@@ -1175,7 +1176,10 @@ def verify_e01_evidence(
     # ------------------------------------------------------------------
     # Stage 0: Read-only record & unresolved marker pre-checks
     # ------------------------------------------------------------------
-    ro_conn = _open_readonly_sqlite(workspace.db_path)
+    ro_conn = _open_readonly_sqlite(
+        workspace.db_path,
+        allow_immutable_fallback=read_only,
+    )
     try:
         item_row = ro_conn.execute(
             "SELECT * FROM evidence_items WHERE evidence_id = ?",
@@ -1728,6 +1732,37 @@ def verify_e01_evidence(
         "verification_status": new_status,
         "mismatches": canonical_mismatches,
     }
+
+    if read_only:
+        return E01VerificationReport(
+            evidence_id=eid,
+            image_path=str(expected_ev_dir),
+            passed=passed_flag,
+            outcome=intended_outcome,
+            audit_persistence=AuditPersistenceOutcome.READ_ONLY_SKIPPED,
+            verification_status=new_status,
+            verified_at=verified_at,
+            custody_seq=None,
+            custody_mutated=False,
+            tamper_recorded_in_custody=False,
+            authenticated_custody=True,
+            concurrent_evidence_mutation_detected=concurrent_mut,
+            expected_size_bytes=auth_media_size,
+            actual_size_bytes=actual_size,
+            expected_sha256=auth_acq_sha256,
+            actual_sha256=actual_sha256,
+            expected_blake2b=auth_acq_blake2b,
+            actual_blake2b=actual_blake2b,
+            expected_readable_extents_sha256=auth_v1_sha256,
+            actual_readable_extents_sha256=actual_v1_sha256,
+            expected_bad_sector_count=auth_bad_count,
+            actual_bad_sector_count=actual_bad_count,
+            segment_count=auth_seg_count,
+            mismatches=tuple(canonical_mismatches),
+            diagnostics=tuple(extra_diags),
+            isolation_mode=iso_mode,
+            production_grade_immutability=prod_imm,
+        )
 
     persist_res = _persist_verify_audit_durable(
         workspace=workspace,
