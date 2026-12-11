@@ -24,7 +24,7 @@
         "libc.so.6"
       ],
       "libewf_so_path": "/lib/x86_64-linux-gnu/libewf.so.2",
-      "sha256": "242451c8ba939994534ca33bcb477d9a6aee6180e9453885f393faa16425e2c8",
+      "sha256": "ffbcd399d2eee5735f461c8e9c37de71133496356fca17626d97efc7c21c8328",
       "size_bytes": 30560
     },
     "vestara_ewf_sandbox_launcher": {
@@ -36,7 +36,7 @@
       "has_nx_stack": true,
       "installed_path": "/usr/lib/vestara/vestara_ewf_sandbox_launcher",
       "is_pie": true,
-      "sha256": "5f3a04bf6f5f0baa58138b8a9d69db98627ed212d854b8ee59e37f279ebe0658",
+      "sha256": "2cb68302080bba0bad468b8e9bf20ad3d08d69a40d5778cf43a55e95d4f1ba6f",
       "size_bytes": 30872
     }
   },

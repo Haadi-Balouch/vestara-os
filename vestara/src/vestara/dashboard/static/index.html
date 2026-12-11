@@ -1,0 +1,745 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="vestara-csrf" content="__VESTARA_CSRF_TOKEN__" />
+  <title>VESTARA OS — Forensic Workstation</title>
+  <link rel="stylesheet" href="/static/workstation.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Left Navigation Sidebar -->
+    <aside class="sidebar" aria-label="Primary Navigation">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M12 2L4 5v6c0 5.55 3.84 10.74 8 12 4.16-1.26 8-6.45 8-12V5l-8-3z"/>
+            <path d="M9 12l2 2 4-4"/>
+          </svg>
+        </div>
+        <div class="brand-text">
+          <span class="brand-title">VESTARA OS</span>
+          <span class="brand-sub" id="sidebar-version">Forensic Workstation</span>
+        </div>
+      </div>
+
+      <div class="sidebar-case-box">
+        <div class="sidebar-label">ACTIVE CASE</div>
+        <div class="sidebar-case-id" id="sidebar-case-id">No Case Open</div>
+        <div class="sidebar-case-meta" id="sidebar-case-meta">Select or initialize a workspace</div>
+      </div>
+
+      <nav class="nav-list" role="tablist">
+        <button class="nav-item active" data-view="dashboard" type="button">
+          <span class="nav-code">A</span>
+          <span>Dashboard</span>
+        </button>
+        <button class="nav-item" data-view="acquisition" type="button">
+          <span class="nav-code">B</span>
+          <span>Evidence Acquisition</span>
+        </button>
+        <button class="nav-item" data-view="evidence" type="button">
+          <span class="nav-code">C</span>
+          <span>Evidence Inventory</span>
+          <span class="nav-count" id="nav-count-evidence">0</span>
+        </button>
+        <button class="nav-item" data-view="custody" type="button">
+          <span class="nav-code">D</span>
+          <span>Chain of Custody</span>
+          <span class="nav-count" id="nav-count-custody">0</span>
+        </button>
+        <button class="nav-item" data-view="cases" type="button">
+          <span class="nav-code">E</span>
+          <span>Case &amp; Operations</span>
+        </button>
+        <button class="nav-item" data-view="timeline" type="button">
+          <span class="nav-code">F</span>
+          <span>Timeline &amp; ATT&amp;CK</span>
+          <span class="nav-count" id="nav-count-findings">0</span>
+        </button>
+        <button class="nav-item" data-view="system" type="button">
+          <span class="nav-code">G</span>
+          <span>System &amp; Security</span>
+        </button>
+        <button class="nav-item" data-view="reporting" type="button">
+          <span class="nav-code">H</span>
+          <span>Reporting &amp; Export</span>
+        </button>
+      </nav>
+
+      <div class="sidebar-footer">
+        <div class="posture-line">
+          <span class="dot" id="dot-loopback"></span>
+          <span>Loopback Only (127.0.0.1)</span>
+        </div>
+        <div class="posture-line">
+          <span class="dot" id="dot-mode"></span>
+          <span id="sidebar-mode-text">Standard Mode</span>
+        </div>
+      </div>
+    </aside>
+
+    <!-- Main Workspace Column -->
+    <div class="main-column">
+      <!-- Top Status Header -->
+      <header class="topbar">
+        <div class="topbar-left">
+          <h1 class="view-title" id="topbar-title">Forensic Workstation Dashboard</h1>
+          <span class="view-subtitle" id="topbar-subtitle">Real-time system posture, evidence integrity, and chain-of-custody overview</span>
+        </div>
+        <div class="topbar-right">
+          <span class="status-pill neutral" id="pill-kernel">Kernel: Checking...</span>
+          <span class="status-pill neutral" id="pill-custody">Custody: --</span>
+          <span class="status-pill neutral" id="pill-readonly" hidden>READ-ONLY PEER MODE</span>
+          <button class="btn btn-secondary" id="btn-refresh-all" type="button">Refresh State</button>
+        </div>
+      </header>
+
+      <!-- Toast / Alert Container -->
+      <div id="toast-container" class="toast-container" aria-live="polite"></div>
+
+      <!-- Scrollable Module Content -->
+      <main class="content">
+        <!-- ================================================================ -->
+        <!-- MODULE A: MAIN DASHBOARD                                         -->
+        <!-- ================================================================ -->
+        <section id="view-dashboard" class="module-view active">
+          <div id="dashboard-warnings" class="warnings-stack"></div>
+
+          <div class="kpi-grid">
+            <div class="kpi-card">
+              <div class="kpi-label">EVIDENCE ITEMS</div>
+              <div class="kpi-value" id="kpi-evidence">0</div>
+              <div class="kpi-sub" id="kpi-evidence-sub">No active case</div>
+            </div>
+            <div class="kpi-card">
+              <div class="kpi-label">CUSTODY STATUS</div>
+              <div class="kpi-value kpi-sm" id="kpi-custody">--</div>
+              <div class="kpi-sub" id="kpi-custody-sub">Ed25519 checkpoints</div>
+            </div>
+            <div class="kpi-card">
+              <div class="kpi-label">TIMELINE EVENTS</div>
+              <div class="kpi-value" id="kpi-timeline">0</div>
+              <div class="kpi-sub" id="kpi-artifacts-sub">0 collected artifacts</div>
+            </div>
+            <div class="kpi-card">
+              <div class="kpi-label">ATT&amp;CK FINDINGS</div>
+              <div class="kpi-value" id="kpi-findings">0</div>
+              <div class="kpi-sub" id="kpi-findings-sub">Analytical conclusions</div>
+            </div>
+            <div class="kpi-card">
+              <div class="kpi-label">PROTECTED DISKS</div>
+              <div class="kpi-value" id="kpi-devices">0 / 0</div>
+              <div class="kpi-sub" id="kpi-devices-sub">Kernel write-protection</div>
+            </div>
+          </div>
+
+          <div class="two-col">
+            <div class="panel">
+              <div class="panel-header">
+                <h2>System &amp; Kernel Integrity Posture</h2>
+                <button class="btn btn-sm btn-ghost" data-jump="system" type="button">Full Diagnostics</button>
+              </div>
+              <div class="panel-body">
+                <dl class="kv-grid" id="dash-system-kv"></dl>
+              </div>
+            </div>
+
+            <div class="panel">
+              <div class="panel-header">
+                <h2>Active Case Workspace</h2>
+                <button class="btn btn-sm btn-ghost" data-jump="cases" type="button">Manage Cases</button>
+              </div>
+              <div class="panel-body">
+                <dl class="kv-grid" id="dash-case-kv"></dl>
+              </div>
+            </div>
+          </div>
+
+          <div class="two-col">
+            <div class="panel">
+              <div class="panel-header">
+                <h2>Recent Chain-of-Custody Activity</h2>
+                <button class="btn btn-sm btn-ghost" data-jump="custody" type="button">Open Custody Log</button>
+              </div>
+              <div class="panel-body table-wrap">
+                <table class="data-table">
+                  <thead>
+                    <tr>
+                      <th>Seq</th>
+                      <th>Timestamp (UTC)</th>
+                      <th>Action</th>
+                      <th>Actor</th>
+                      <th>Evidence</th>
+                    </tr>
+                  </thead>
+                  <tbody id="dash-custody-tbody"></tbody>
+                </table>
+              </div>
+            </div>
+
+            <div class="panel">
+              <div class="panel-header">
+                <h2>Background Forensic Jobs</h2>
+                <button class="btn btn-sm btn-ghost" id="btn-refresh-jobs" type="button">Refresh Jobs</button>
+              </div>
+              <div class="panel-body table-wrap">
+                <table class="data-table">
+                  <thead>
+                    <tr>
+                      <th>Job</th>
+                      <th>Status</th>
+                      <th>Progress</th>
+                      <th>Finished</th>
+                    </tr>
+                  </thead>
+                  <tbody id="dash-jobs-tbody"></tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- ================================================================ -->
+        <!-- MODULE B: EVIDENCE ACQUISITION                                   -->
+        <!-- ================================================================ -->
+        <section id="view-acquisition" class="module-view">
+          <div class="panel">
+            <div class="panel-header">
+              <h2>Block Device Discovery &amp; Kernel Write-Protection</h2>
+              <button class="btn btn-sm btn-secondary" id="btn-refresh-devices" type="button">Scan Block Devices</button>
+            </div>
+            <div class="panel-body">
+              <p class="hint-text">
+                VESTARA Evidence Device Protection latches a disk read-only for the boot session inside the Linux 6.12.117-vestara kernel.
+                <strong>Note:</strong> Software kernel write-protection is not equivalent to a NIST CFTT hardware write blocker.
+              </p>
+              <div class="table-wrap">
+                <table class="data-table">
+                  <thead>
+                    <tr>
+                      <th>Device</th>
+                      <th>Model / Serial</th>
+                      <th>Size</th>
+                      <th>Kernel RO</th>
+                      <th>VESTARA Lock</th>
+                      <th>Live System Disk</th>
+                      <th>Action</th>
+                    </tr>
+                  </thead>
+                  <tbody id="acq-devices-tbody"></tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+
+          <div class="panel">
+            <div class="panel-header">
+              <h2>Acquire Forensic Evidence into Active Case</h2>
+            </div>
+            <div class="panel-body">
+              <form id="form-acquire" class="form-grid">
+                <div class="form-group">
+                  <label for="acq-source">Source Device or Image Path *</label>
+                  <input id="acq-source" name="source" type="text" placeholder="/dev/sdb or /path/to/image.img" required />
+                </div>
+                <div class="form-group">
+                  <label for="acq-evidence-id">Evidence ID *</label>
+                  <input id="acq-evidence-id" name="evidence_id" type="text" placeholder="EV-001" required />
+                  <small class="field-help">ASCII [A-Za-z0-9._-], no .raw/.e01 suffix</small>
+                </div>
+                <div class="form-group">
+                  <label for="acq-label">Evidence Label / Description *</label>
+                  <input id="acq-label" name="label" type="text" placeholder="Suspect NVMe SSD / USB Drive" required />
+                </div>
+                <div class="form-group">
+                  <label for="acq-format">Acquisition Format</label>
+                  <select id="acq-format" name="format">
+                    <option value="raw">Raw Forensic Image (.raw) — Dual SHA-256 + BLAKE2b</option>
+                    <option value="e01">EnCase E01 Container (.e01) — Segmented EWF1</option>
+                  </select>
+                </div>
+                <div class="form-group e01-only" hidden>
+                  <label for="acq-compression">E01 Compression</label>
+                  <select id="acq-compression" name="compression">
+                    <option value="fast">fast (default)</option>
+                    <option value="none">none</option>
+                    <option value="best">best</option>
+                  </select>
+                </div>
+                <div class="form-group e01-only" hidden>
+                  <label for="acq-error-policy">E01 Read-Error Policy</label>
+                  <select id="acq-error-policy" name="error_policy">
+                    <option value="abort">abort (fail-stop)</option>
+                    <option value="zero-continue">zero-continue (bad-sector log)</option>
+                  </select>
+                </div>
+                <div class="form-group">
+                  <label for="acq-actor">Examiner / Actor (optional)</label>
+                  <input id="acq-actor" name="actor" type="text" placeholder="Defaults to case examiner" />
+                </div>
+                <div class="form-group checkbox-group">
+                  <label>
+                    <input id="acq-require-prot" name="require_block_protection" type="checkbox" />
+                    Require kernel block-device protection (<code>vestara_protected=1</code>)
+                  </label>
+                </div>
+                <div class="form-actions full-width">
+                  <button class="btn btn-primary" type="submit" id="btn-start-acquire">Start Atomic Acquisition</button>
+                </div>
+              </form>
+              <div id="acq-result-box" class="result-pre" hidden></div>
+            </div>
+          </div>
+        </section>
+
+        <!-- ================================================================ -->
+        <!-- MODULE C: EVIDENCE INVENTORY & INTEGRITY                         -->
+        <!-- ================================================================ -->
+        <section id="view-evidence" class="module-view">
+          <div class="panel">
+            <div class="panel-header">
+              <h2>Registered Evidence Items</h2>
+              <div class="header-actions">
+                <input id="ev-search" class="input-sm" type="search" placeholder="Filter by ID, label, hash..." />
+              </div>
+            </div>
+            <div class="panel-body table-wrap">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>Evidence ID</th>
+                    <th>Label</th>
+                    <th>Format</th>
+                    <th>Protection</th>
+                    <th>Size</th>
+                    <th>SHA-256</th>
+                    <th>Status</th>
+                    <th>Verification Actions</th>
+                  </tr>
+                </thead>
+                <tbody id="ev-tbody"></tbody>
+              </table>
+            </div>
+          </div>
+
+          <div class="panel" id="ev-detail-panel" hidden>
+            <div class="panel-header">
+              <h2 id="ev-detail-title">Evidence Cryptographic Details</h2>
+              <button class="btn btn-sm btn-ghost" id="btn-close-ev-detail" type="button">Close</button>
+            </div>
+            <div class="panel-body">
+              <dl class="kv-grid" id="ev-detail-kv"></dl>
+              <div id="ev-verify-output" class="result-pre" hidden></div>
+            </div>
+          </div>
+        </section>
+
+        <!-- ================================================================ -->
+        <!-- MODULE D: CHAIN OF CUSTODY & TRUST                               -->
+        <!-- ================================================================ -->
+        <section id="view-custody" class="module-view">
+          <div class="two-col">
+            <div class="panel">
+              <div class="panel-header">
+                <h2>Chain-of-Custody Verification</h2>
+                <button class="btn btn-sm btn-primary" id="btn-verify-custody" type="button">Verify Chain Now</button>
+              </div>
+              <div class="panel-body">
+                <div class="inline-form">
+                  <input id="custody-pubkey-input" type="text" placeholder="Optional explicit trusted .ed25519.pub path or 64-char hex" />
+                </div>
+                <dl class="kv-grid" id="custody-verdict-kv"></dl>
+                <div id="custody-errors-box" class="warnings-stack"></div>
+              </div>
+            </div>
+
+            <div class="panel">
+              <div class="panel-header">
+                <h2>Trusted Ed25519 Key Store</h2>
+              </div>
+              <div class="panel-body">
+                <form id="form-trust-add" class="inline-form">
+                  <input id="trust-pubkey" type="text" placeholder=".ed25519.pub file path or 64-char hex" required />
+                  <input id="trust-label" type="text" placeholder="Examiner label" />
+                  <button class="btn btn-sm btn-primary" type="submit">Trust Key</button>
+                </form>
+                <div class="table-wrap">
+                  <table class="data-table">
+                    <thead>
+                      <tr>
+                        <th>Key ID</th>
+                        <th>Label</th>
+                        <th>Status</th>
+                        <th>Action</th>
+                      </tr>
+                    </thead>
+                    <tbody id="trust-keys-tbody"></tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="panel">
+            <div class="panel-header">
+              <h2>Signed Export Manifest</h2>
+            </div>
+            <div class="panel-body">
+              <div class="two-col compact-gap">
+                <form id="form-manifest-export" class="inline-form">
+                  <input id="manifest-export-path" type="text" placeholder="Destination path (default: <case>/exports/manifest.json)" />
+                  <button class="btn btn-sm btn-secondary" type="submit">Export Signed Manifest</button>
+                </form>
+                <form id="form-manifest-verify" class="inline-form">
+                  <input id="manifest-verify-path" type="text" placeholder="Path to manifest.json to verify offline" required />
+                  <button class="btn btn-sm btn-primary" type="submit">Verify Manifest</button>
+                </form>
+              </div>
+              <div id="manifest-result-box" class="result-pre" hidden></div>
+            </div>
+          </div>
+
+          <div class="panel">
+            <div class="panel-header">
+              <h2>Immutable Custody Journal &amp; Checkpoints</h2>
+            </div>
+            <div class="panel-body table-wrap">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>Seq</th>
+                    <th>Timestamp (UTC)</th>
+                    <th>Action</th>
+                    <th>Actor</th>
+                    <th>Evidence ID</th>
+                    <th>Entry Hash (SHA-256)</th>
+                    <th>Checkpoint</th>
+                  </tr>
+                </thead>
+                <tbody id="custody-journal-tbody"></tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+
+        <!-- ================================================================ -->
+        <!-- MODULE E: CASE & INVESTIGATION OPERATIONS                        -->
+        <!-- ================================================================ -->
+        <section id="view-cases" class="module-view">
+          <div class="two-col">
+            <div class="panel">
+              <div class="panel-header">
+                <h2>Discovered Case Workspaces</h2>
+              </div>
+              <div class="panel-body">
+                <form id="form-open-case" class="inline-form">
+                  <input id="open-case-dir" type="text" placeholder="Open any case directory path..." required />
+                  <button class="btn btn-sm btn-secondary" type="submit">Open Path</button>
+                </form>
+                <div class="table-wrap">
+                  <table class="data-table">
+                    <thead>
+                      <tr>
+                        <th>Case ID</th>
+                        <th>Title</th>
+                        <th>Examiner</th>
+                        <th>Evidence</th>
+                        <th>Action</th>
+                      </tr>
+                    </thead>
+                    <tbody id="cases-list-tbody"></tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
+
+            <div class="panel">
+              <div class="panel-header">
+                <h2>Initialize New Forensic Case</h2>
+              </div>
+              <div class="panel-body">
+                <form id="form-create-case" class="form-grid single-col">
+                  <div class="form-group">
+                    <label for="new-case-id">Case ID *</label>
+                    <input id="new-case-id" type="text" placeholder="CASE-2026-002" required />
+                  </div>
+                  <div class="form-group">
+                    <label for="new-case-examiner">Lead Examiner *</label>
+                    <input id="new-case-examiner" type="text" placeholder="Examiner Name" required />
+                  </div>
+                  <div class="form-group">
+                    <label for="new-case-title">Case Title</label>
+                    <input id="new-case-title" type="text" placeholder="Linux Intrusion Investigation" />
+                  </div>
+                  <div class="form-group">
+                    <label for="new-case-dir">Case Directory (optional if cases root set)</label>
+                    <input id="new-case-dir" type="text" placeholder="/cases/CASE-2026-002" />
+                  </div>
+                  <div class="form-group">
+                    <label for="new-case-desc">Description</label>
+                    <textarea id="new-case-desc" rows="2" placeholder="Scope, legal authority, and incident context"></textarea>
+                  </div>
+                  <div class="form-group checkbox-group">
+                    <label>
+                      <input id="new-case-autotrust" type="checkbox" checked />
+                      Register generated Ed25519 public key in Trusted Key Store immediately
+                    </label>
+                  </div>
+                  <div class="form-actions">
+                    <button class="btn btn-primary" type="submit">Initialize Case Workspace</button>
+                  </div>
+                </form>
+              </div>
+            </div>
+          </div>
+
+          <div class="two-col">
+            <div class="panel">
+              <div class="panel-header">
+                <h2>Offline Playbook Triage Collector</h2>
+              </div>
+              <div class="panel-body">
+                <form id="form-playbook-offline" class="form-grid single-col">
+                  <div class="form-group">
+                    <label for="pb-select">Playbook YAML *</label>
+                    <select id="pb-select"></select>
+                  </div>
+                  <div class="form-group">
+                    <label for="pb-mounted-root">Read-Only Mounted Root Path *</label>
+                    <input id="pb-mounted-root" type="text" placeholder="/mnt/evidence_ro or synthetic filesystem root" required />
+                  </div>
+                  <div class="form-actions">
+                    <button class="btn btn-primary" type="submit">Run Offline Playbook</button>
+                  </div>
+                </form>
+                <div id="pb-result-box" class="result-pre" hidden></div>
+              </div>
+            </div>
+
+            <div class="panel">
+              <div class="panel-header">
+                <h2>Correlation &amp; Crash-Safe Recovery</h2>
+              </div>
+              <div class="panel-body">
+                <div class="op-card">
+                  <div>
+                    <h3>UTC Timeline &amp; MITRE ATT&amp;CK Correlation</h3>
+                    <p class="hint-text">Verifies collected artifact SHA-256 hashes, normalizes UTC timeline events, and evaluates ATT&amp;CK rules.</p>
+                  </div>
+                  <button class="btn btn-primary" id="btn-run-correlate" type="button">Run Correlation Engine</button>
+                </div>
+                <div class="op-card">
+                  <div>
+                    <h3>Interrupted Acquisition Recovery</h3>
+                    <p class="hint-text">Safely reconciles or quarantines interrupted E01/raw acquisitions without altering committed evidence.</p>
+                  </div>
+                  <button class="btn btn-secondary" id="btn-run-recover" type="button">Run Case Recovery</button>
+                </div>
+                <div id="ops-result-box" class="result-pre" hidden></div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- ================================================================ -->
+        <!-- MODULE F: TIMELINE & MITRE ATT&CK ANALYSIS                       -->
+        <!-- ================================================================ -->
+        <section id="view-timeline" class="module-view">
+          <div class="epistemic-banner">
+            <strong>Forensic Distinction:</strong>
+            <span><strong>Observed Facts</strong> (chronological UTC timeline parsed from hashed artifacts) are strictly separated from <strong>Analytical Conclusions</strong> (rule-derived MITRE ATT&amp;CK findings).</span>
+          </div>
+
+          <div class="panel">
+            <div class="panel-header">
+              <h2>Analytical Conclusions — MITRE ATT&amp;CK Findings</h2>
+              <div class="header-actions">
+                <select id="finding-sev-filter" class="input-sm">
+                  <option value="">All Severities</option>
+                  <option value="CRITICAL">CRITICAL</option>
+                  <option value="HIGH">HIGH</option>
+                  <option value="MEDIUM">MEDIUM</option>
+                </select>
+                <input id="finding-search" class="input-sm" type="search" placeholder="Search rules, tactics, techniques..." />
+              </div>
+            </div>
+            <div class="panel-body" id="findings-cards-container"></div>
+          </div>
+
+          <div class="panel">
+            <div class="panel-header">
+              <h2>Observed Facts — Chronological UTC Timeline</h2>
+              <div class="header-actions">
+                <select id="tl-mode-filter" class="input-sm">
+                  <option value="">All Modes</option>
+                  <option value="offline">offline</option>
+                  <option value="live">live</option>
+                </select>
+                <select id="tl-type-filter" class="input-sm">
+                  <option value="">All Event Types</option>
+                </select>
+                <input id="tl-search" class="input-sm" type="search" placeholder="Filter actor, subject, summary..." />
+              </div>
+            </div>
+            <div class="panel-body table-wrap">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>Timestamp (UTC)</th>
+                    <th>Mode</th>
+                    <th>Event Type</th>
+                    <th>Actor</th>
+                    <th>Subject</th>
+                    <th>Summary</th>
+                  </tr>
+                </thead>
+                <tbody id="tl-tbody"></tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+
+        <!-- ================================================================ -->
+        <!-- MODULE G: SYSTEM & SECURITY POSTURE                              -->
+        <!-- ================================================================ -->
+        <section id="view-system" class="module-view">
+          <div class="panel">
+            <div class="panel-header">
+              <h2>System &amp; Security Diagnostics (<code>vestara doctor</code>)</h2>
+              <button class="btn btn-sm btn-secondary" id="btn-rerun-doctor" type="button">Re-Run Diagnostics</button>
+            </div>
+            <div class="panel-body">
+              <div class="table-wrap">
+                <table class="data-table">
+                  <thead>
+                    <tr>
+                      <th>Security / Runtime Check</th>
+                      <th>Status</th>
+                      <th>Observed Value</th>
+                    </tr>
+                  </thead>
+                  <tbody id="doctor-checks-tbody"></tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+
+          <div class="two-col">
+            <div class="panel">
+              <div class="panel-header">
+                <h2>External EWF &amp; FUSE Toolchain</h2>
+              </div>
+              <div class="panel-body table-wrap">
+                <table class="data-table">
+                  <thead>
+                    <tr>
+                      <th>Binary</th>
+                      <th>Status</th>
+                      <th>Resolved Path</th>
+                    </tr>
+                  </thead>
+                  <tbody id="doctor-tools-tbody"></tbody>
+                </table>
+              </div>
+            </div>
+
+            <div class="panel">
+              <div class="panel-header">
+                <h2>Kernel <code>VESTARA-EVIDENCE-PROTECT</code> Audit Log</h2>
+                <button class="btn btn-sm btn-ghost" id="btn-refresh-audit-log" type="button">Refresh Log</button>
+              </div>
+              <div class="panel-body">
+                <div id="audit-log-status" class="hint-text">Loading kernel audit log...</div>
+                <pre id="audit-log-pre" class="result-pre" hidden></pre>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- ================================================================ -->
+        <!-- MODULE H: REPORTING & EXPORT                                     -->
+        <!-- ================================================================ -->
+        <section id="view-reporting" class="module-view">
+          <div class="two-col">
+            <div class="panel">
+              <div class="panel-header">
+                <h2>Export Complete Forensic Report Package</h2>
+              </div>
+              <div class="panel-body">
+                <p class="hint-text">
+                  Exports a self-contained HTML forensic report (<code>report.html</code>), canonical JSON summary (<code>summary.json</code>),
+                  and Ed25519-signed manifest (<code>manifest.json</code>), recording the export in the custody journal.
+                </p>
+                <form id="form-report-export" class="form-grid single-col">
+                  <div class="form-group">
+                    <label for="report-output-dir">Output Directory (optional)</label>
+                    <input id="report-output-dir" type="text" placeholder="Defaults to <case>/exports/report-package" />
+                  </div>
+                  <div class="form-actions">
+                    <button class="btn btn-primary" type="submit">Export Signed Report Package</button>
+                  </div>
+                </form>
+                <div id="report-export-result" class="result-pre" hidden></div>
+              </div>
+            </div>
+
+            <div class="panel">
+              <div class="panel-header">
+                <h2>Live Report Preview &amp; Download</h2>
+              </div>
+              <div class="panel-body">
+                <p class="hint-text">
+                  Inspect the rendered printable HTML forensic report directly or download the canonical JSON case summary.
+                </p>
+                <div class="action-row">
+                  <a class="btn btn-secondary" id="link-open-html-report" href="/report.html" target="_blank" rel="noopener">Open Printable HTML Report</a>
+                  <button class="btn btn-secondary" id="btn-download-json" type="button">Download JSON Summary</button>
+                </div>
+                <dl class="kv-grid" id="report-summary-kv"></dl>
+              </div>
+            </div>
+          </div>
+        </section>
+      </main>
+    </div>
+  </div>
+
+  <!-- Confirmation Modal (for irreversible kernel device write-lock) -->
+  <div id="confirm-modal" class="modal-backdrop" hidden role="dialog" aria-modal="true" aria-labelledby="modal-title">
+    <div class="modal-card">
+      <h2 id="modal-title">Confirm Irreversible Evidence Write-Lock</h2>
+      <p id="modal-message"></p>
+      <div class="modal-actions">
+        <button class="btn btn-ghost" id="modal-cancel" type="button">Cancel</button>
+        <button class="btn btn-danger" id="modal-confirm" type="button">Lock Device Read-Only</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Local-User Authentication Modal (shown whenever no authenticated session cookie is present) -->
+  <div id="auth-modal" class="modal-backdrop" hidden role="dialog" aria-modal="true" aria-labelledby="auth-modal-title">
+    <div class="modal-card">
+      <h2 id="auth-modal-title">VESTARA Workstation Authentication</h2>
+      <p class="hint-text">
+        Loopback binding is not an authentication boundary. Enter the 64-character session token printed
+        in your invoking terminal (or read from the 0600 token file) to establish an authorized session
+        via <code>POST /api/auth/login</code>.
+      </p>
+      <form id="form-auth-login" class="form-grid single-col">
+        <div class="form-group">
+          <label for="auth-token-input">Workstation Session Token</label>
+          <input id="auth-token-input" type="password" autocomplete="off" placeholder="64-character hex token from terminal or 0600 token file" required />
+        </div>
+        <div id="auth-error-box" class="result-pre" hidden></div>
+        <div class="modal-actions">
+          <button class="btn btn-primary" type="submit">Authenticate Session</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <script src="/static/workstation.js"></script>
+</body>
+</html>

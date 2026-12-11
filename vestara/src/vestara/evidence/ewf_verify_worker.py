@@ -51,18 +51,31 @@ import json
 import re
 from typing import Any, Callable, Mapping, Sequence
 
+from vestara.evidence.durability import UnsafeEvidencePathError
 from vestara.evidence.ewf_hashing import (
     BadSectorRange,
     DEFAULT_MAX_ERROR_RANGES,
     ReadableExtentsV1Hasher,
+    VALID_SECTOR_SIZES,
     coalesce_bad_sector_ranges,
 )
 from vestara.evidence.ewf_seccomp import SeccompInstallError, install_ewf_verify_seccomp
 from vestara.evidence.ewf_shim import (
     DEFAULT_READ_CHUNK_BYTES,
+    EwfIsolationError,
     EwfReadError,
+    EwfShimLoadError,
     LoadedEwfShim,
     UINT32_MAX,
+    VESTARA_EWF_RC_ERR_CAPACITY,
+    VESTARA_EWF_RC_ERR_GENERIC,
+    VESTARA_EWF_RC_ERR_INTERNAL_BOOKKEEPING,
+    VESTARA_EWF_RC_ERR_INVALID_ARG,
+    VESTARA_EWF_RC_ERR_IO_OR_OS,
+    VESTARA_EWF_RC_ERR_LIBEWF_UNCLASSIFIED,
+    VESTARA_EWF_RC_ERR_OOM,
+    VESTARA_EWF_RC_ERR_PARSER_INIT,
+    VESTARA_EWF_RC_ERR_STREAM_LENGTH_MISMATCH,
     _CChunkCallback,
     _CErrorRange,
     _CReadMetadata,
@@ -116,6 +129,69 @@ _ALLOWED_REQUEST_KEYS: frozenset[str] = frozenset(
 
 
 # ---------------------------------------------------------------------------
+# Structured Worker Error Classification Contract (F1 Revision 4)
+# ---------------------------------------------------------------------------
+
+ERROR_CLASS_CONTAINER_INTEGRITY = "CONTAINER_INTEGRITY_ERROR"
+ERROR_CLASS_OPERATIONAL = "OPERATIONAL_ERROR"
+VALID_WORKER_ERROR_CLASSES: frozenset[str] = frozenset(
+    {
+        ERROR_CLASS_CONTAINER_INTEGRITY,
+        ERROR_CLASS_OPERATIONAL,
+    }
+)
+
+CONTAINER_INTEGRITY_ERROR_CODES: frozenset[str] = frozenset(
+    {
+        "CONTAINER_STORED_MD5_MISMATCH",
+        "CONTAINER_STORED_SHA1_MISMATCH",
+        "CONTAINER_EXPECTED_MD5_MISMATCH",
+        "CONTAINER_EXPECTED_SHA1_MISMATCH",
+        "CONTAINER_ACQUIRED_SHA256_MISMATCH",
+        "CONTAINER_ACQUIRED_BLAKE2B_MISMATCH",
+        "CONTAINER_MEDIA_SIZE_MISMATCH",
+        "CONTAINER_STREAM_LENGTH_MISMATCH",
+        "CONTAINER_EMPTY_STREAM",
+        "CONTAINER_BAD_SECTOR_RANGES_MISMATCH",
+        "CONTAINER_BAD_SECTOR_METADATA_INVALID",
+    }
+)
+
+OPERATIONAL_ERROR_CODES: frozenset[str] = frozenset(
+    {
+        "REQUEST_VALIDATION_FAILED",
+        "SANDBOX_WXE_VIOLATION",
+        "SANDBOX_SECCOMP_FAILED",
+        "SANDBOX_THREAD_CHECK_FAILED",
+        "SHIM_LOAD_FAILED",
+        "SHIM_ISOLATION_FAILED",
+        "SHIM_INVALID_ARGUMENT",
+        "SHIM_PARSER_INIT_FAILED",
+        "SHIM_IO_OR_OS_ERROR",
+        "SHIM_CAPACITY_EXCEEDED",
+        "SHIM_LIBEWF_UNCLASSIFIED_ERROR",
+        "RESOURCE_EXHAUSTION",
+        "WORKER_INTERNAL_ERROR",
+        "WORKER_SIGNAL_TERMINATED",
+        "WORKER_MALFORMED_ERROR_ENVELOPE",
+        "WORKER_RESPONSE_PROTOCOL_ERROR",
+        "WORKER_ABNORMAL_EXIT",
+    }
+)
+
+_SHIM_OPERATIONAL_RC_TO_CODE: dict[int, str] = {
+    VESTARA_EWF_RC_ERR_GENERIC: "WORKER_INTERNAL_ERROR",
+    VESTARA_EWF_RC_ERR_INVALID_ARG: "SHIM_INVALID_ARGUMENT",
+    VESTARA_EWF_RC_ERR_OOM: "RESOURCE_EXHAUSTION",
+    VESTARA_EWF_RC_ERR_PARSER_INIT: "SHIM_PARSER_INIT_FAILED",
+    VESTARA_EWF_RC_ERR_IO_OR_OS: "SHIM_IO_OR_OS_ERROR",
+    VESTARA_EWF_RC_ERR_CAPACITY: "SHIM_CAPACITY_EXCEEDED",
+    VESTARA_EWF_RC_ERR_LIBEWF_UNCLASSIFIED: "SHIM_LIBEWF_UNCLASSIFIED_ERROR",
+    VESTARA_EWF_RC_ERR_INTERNAL_BOOKKEEPING: "WORKER_INTERNAL_ERROR",
+}
+
+
+# ---------------------------------------------------------------------------
 # Exceptions
 # ---------------------------------------------------------------------------
 
@@ -130,6 +206,33 @@ class SandboxRequestValidationError(SandboxWorkerError):
 
 class SandboxWxeViolationError(SandboxWorkerError):
     """Raised fail-closed whenever any writable-executable (`w+x`) mapping exists."""
+
+
+class OperationalWorkerError(SandboxWorkerError):
+    """Structured non-integrity operational error inside `ewf_verify_worker.py`."""
+
+    def __init__(self, error_code: str, message: str) -> None:
+        if type(error_code) is not str or error_code not in OPERATIONAL_ERROR_CODES:
+            raise ValueError(f"Invalid operational error_code: {error_code!r}")
+        super().__init__(message)
+        self.error_code = error_code
+
+
+class ContainerIntegrityError(EwfReadError):
+    """Structured container-integrity mismatch independently established by the worker."""
+
+    def __init__(self, error_code: str, message: str) -> None:
+        if type(error_code) is not str or error_code not in CONTAINER_INTEGRITY_ERROR_CODES:
+            raise ValueError(f"Invalid container integrity error_code: {error_code!r}")
+        super().__init__(message)
+        self.error_code = error_code
+
+
+class InvalidContainerBadSectorMetadataError(ContainerIntegrityError):
+    """Raised strictly when container-provided EWF1 `error2` metadata violates format invariants."""
+
+    def __init__(self, message: str) -> None:
+        super().__init__("CONTAINER_BAD_SECTOR_METADATA_INVALID", message)
 
 
 # ---------------------------------------------------------------------------
@@ -236,11 +339,20 @@ def parse_proc_status_thread_count(status_text: str) -> int:
             try:
                 count = int(val, 10)
             except ValueError as exc:
-                raise SandboxWorkerError(f"Malformed Threads field in /proc/self/status: {line!r}") from exc
+                raise OperationalWorkerError(
+                    "SANDBOX_THREAD_CHECK_FAILED",
+                    f"Malformed Threads field in /proc/self/status: {line!r}",
+                ) from exc
             if count < 1:
-                raise SandboxWorkerError(f"Invalid Threads count in /proc/self/status: {count}")
+                raise OperationalWorkerError(
+                    "SANDBOX_THREAD_CHECK_FAILED",
+                    f"Invalid Threads count in /proc/self/status: {count}",
+                )
             return count
-    raise SandboxWorkerError("Missing Threads field in /proc/self/status")
+    raise OperationalWorkerError(
+        "SANDBOX_THREAD_CHECK_FAILED",
+        "Missing Threads field in /proc/self/status",
+    )
 
 
 def assert_single_threaded(status_text: str | None = None) -> int:
@@ -250,11 +362,15 @@ def assert_single_threaded(status_text: str | None = None) -> int:
             with open("/proc/self/status", "r", encoding="utf-8", errors="replace") as fh:
                 status_text = fh.read()
         except OSError as exc:
-            raise SandboxWorkerError(f"Unable to read /proc/self/status: {exc}") from exc
+            raise OperationalWorkerError(
+                "SANDBOX_THREAD_CHECK_FAILED",
+                f"Unable to read /proc/self/status: {exc}",
+            ) from exc
     threads = parse_proc_status_thread_count(status_text)
     if threads != 1:
-        raise SandboxWorkerError(
-            f"Worker must be strictly single-threaded before W^X/seccomp hardening (Threads={threads})"
+        raise OperationalWorkerError(
+            "SANDBOX_THREAD_CHECK_FAILED",
+            f"Worker must be strictly single-threaded before W^X/seccomp hardening (Threads={threads})",
         )
     return threads
 
@@ -450,7 +566,13 @@ def parse_worker_request(raw_bytes: bytes) -> WorkerVerifyRequest:
                 )
             st = _require_strict_int(item[0], f"expected_bad_sector_ranges[{idx}][0]")
             cnt = _require_strict_int(item[1], f"expected_bad_sector_ranges[{idx}][1]")
-            if st < 0 or st > UINT32_MAX or cnt < 1 or cnt > UINT32_MAX:
+            if (
+                st < 0
+                or st > UINT32_MAX
+                or cnt < 1
+                or cnt > UINT32_MAX
+                or cnt > (UINT32_MAX - st) + 1
+            ):
                 raise SandboxRequestValidationError(
                     f"expected_bad_sector_ranges[{idx}] out of EWF1 uint32 bounds"
                 )
@@ -487,6 +609,130 @@ def parse_worker_request(raw_bytes: bytes) -> WorkerVerifyRequest:
         max_error_ranges=max_err,
         read_chunk_bytes=read_chunk,
     )
+
+
+# ---------------------------------------------------------------------------
+# Explicit Container `error2` Bad-Sector Metadata Validator
+# ---------------------------------------------------------------------------
+
+
+def validate_container_bad_sector_metadata(
+    raw_ranges: Sequence[tuple[int, int]],
+    *,
+    media_size_bytes: int,
+    bytes_per_sector: int,
+    max_error_ranges: int,
+) -> tuple[tuple[int, int], ...]:
+    """Explicitly validate container-reported geometry and EWF1 `error2` bad-sector ranges.
+
+    Distinguishes:
+    - Caller/internal type mistakes (e.g. non-strict-int / bool fields, invalid
+      `max_error_ranges`, or malformed tuple structure) -> `OperationalWorkerError`.
+    - Exceeding caller `max_error_ranges` capacity -> `OperationalWorkerError("SHIM_CAPACITY_EXCEEDED")`.
+    - Established EWF1 container-format invariant violations (invalid geometry, negative/zero
+      range, individual or combined coalesced range exceeding `UINT32_MAX`, out-of-media-bounds
+      range, or out-of-order/overlapping ranges) -> `InvalidContainerBadSectorMetadataError`.
+    """
+    if type(media_size_bytes) is not int:
+        raise OperationalWorkerError(
+            "SHIM_INVALID_ARGUMENT",
+            f"media_size_bytes must be a strict int (got {type(media_size_bytes).__name__})",
+        )
+    if type(bytes_per_sector) is not int:
+        raise OperationalWorkerError(
+            "SHIM_INVALID_ARGUMENT",
+            f"bytes_per_sector must be a strict int (got {type(bytes_per_sector).__name__})",
+        )
+    if type(max_error_ranges) is not int or max_error_ranges < 0:
+        raise OperationalWorkerError(
+            "SHIM_INVALID_ARGUMENT",
+            f"max_error_ranges must be a non-negative strict int (got {max_error_ranges!r})",
+        )
+
+    if bytes_per_sector not in VALID_SECTOR_SIZES:
+        raise InvalidContainerBadSectorMetadataError(
+            f"Container bytes_per_sector ({bytes_per_sector}) is not a valid sector size "
+            f"({sorted(VALID_SECTOR_SIZES)})"
+        )
+    if media_size_bytes <= 0:
+        raise InvalidContainerBadSectorMetadataError(
+            f"Container media_size_bytes ({media_size_bytes}) must be > 0"
+        )
+    if media_size_bytes % bytes_per_sector != 0:
+        raise InvalidContainerBadSectorMetadataError(
+            f"Container media_size_bytes ({media_size_bytes}) is not an exact multiple of "
+            f"bytes_per_sector ({bytes_per_sector})"
+        )
+    total_sectors = media_size_bytes // bytes_per_sector
+
+    merged: list[tuple[int, int]] = []
+    for idx, entry in enumerate(raw_ranges):
+        if not isinstance(entry, tuple) or len(entry) != 2:
+            raise OperationalWorkerError(
+                "WORKER_INTERNAL_ERROR",
+                f"raw_ranges[{idx}] must be a 2-tuple, got {type(entry).__name__}",
+            )
+        start, count = entry
+        if type(start) is not int or type(count) is not int:
+            raise OperationalWorkerError(
+                "SHIM_INVALID_ARGUMENT",
+                f"raw_ranges[{idx}] fields must be strict ints "
+                f"(got {type(start).__name__}, {type(count).__name__})",
+            )
+        if start < 0 or count <= 0:
+            raise InvalidContainerBadSectorMetadataError(
+                f"Container error2 range[{idx}] has non-positive count or negative start: "
+                f"start={start}, count={count}"
+            )
+        if (
+            start > UINT32_MAX
+            or count > UINT32_MAX
+            or count > (UINT32_MAX - start) + 1
+        ):
+            raise InvalidContainerBadSectorMetadataError(
+                f"Container error2 range[{idx}] (start={start}, count={count}) exceeds "
+                f"EWF1 32-bit uint32 limit ({UINT32_MAX})"
+            )
+        if start >= total_sectors or count > (total_sectors - start):
+            raise InvalidContainerBadSectorMetadataError(
+                f"Container error2 range[{idx}] [{start}, {start + count}) exceeds "
+                f"container total_sectors ({total_sectors})"
+            )
+
+        if merged:
+            prev_start, prev_count = merged[-1]
+            prev_end = prev_start + prev_count
+            if start < prev_end:
+                raise InvalidContainerBadSectorMetadataError(
+                    f"Container error2 range[{idx}] overlaps or precedes previous range "
+                    f"(prev_end={prev_end}, start={start})"
+                )
+            if start == prev_end:
+                if count > (UINT32_MAX - prev_count):
+                    raise InvalidContainerBadSectorMetadataError(
+                        f"Adjacent container error2 ranges starting at sector {prev_start} "
+                        f"coalesce to sector_count exceeding EWF1 uint32 limit ({UINT32_MAX})"
+                    )
+                combined_count = prev_count + count
+                if (
+                    combined_count > (UINT32_MAX - prev_start) + 1
+                    or combined_count > (total_sectors - prev_start)
+                ):
+                    raise InvalidContainerBadSectorMetadataError(
+                        f"Coalesced container error2 range (start={prev_start}, "
+                        f"count={combined_count}) exceeds EWF1/media bounds"
+                    )
+                merged[-1] = (prev_start, combined_count)
+                continue
+
+        if len(merged) >= max_error_ranges:
+            raise OperationalWorkerError(
+                "SHIM_CAPACITY_EXCEEDED",
+                f"Coalesced bad-sector range count exceeds caller max_error_ranges ({max_error_ranges})",
+            )
+        merged.append((start, count))
+
+    return tuple(merged)
 
 
 # ---------------------------------------------------------------------------
@@ -550,8 +796,14 @@ def execute_sandboxed_stream_verification(
                     (int(c_err_ranges[i].start_sector), int(c_err_ranges[i].sector_count))
                     for i in range(int(c_meta.error_ranges_copied))
                 ]
-                parsed_ranges = coalesce_bad_sector_ranges(
+                validated_pairs = validate_container_bad_sector_metadata(
                     raw_ranges,
+                    media_size_bytes=media_sz,
+                    bytes_per_sector=bps,
+                    max_error_ranges=req.max_error_ranges,
+                )
+                parsed_ranges = coalesce_bad_sector_ranges(
+                    validated_pairs,
                     media_size_bytes=media_sz,
                     sector_size=bps,
                     max_error_ranges=req.max_error_ranges,
@@ -593,12 +845,20 @@ def execute_sandboxed_stream_verification(
         _ACTIVE_CHUNK_HANDLER = None
 
     if cb_error:
-        if isinstance(cb_error[0], SandboxWxeViolationError):
-            raise cb_error[0]
-        raise EwfReadError(f"Reader callback failed: {cb_error[0]}") from cb_error[0]
+        # Preserve exact exception type from callback (never wrap operational errors as integrity).
+        raise cb_error[0]
     if rc != 0:
         msg = err_buf.value.decode("utf-8", errors="replace")
-        raise EwfReadError(f"vestara_ewf_reader_stream_logical failed: {msg}")
+        if rc == VESTARA_EWF_RC_ERR_STREAM_LENGTH_MISMATCH:
+            raise ContainerIntegrityError(
+                "CONTAINER_STREAM_LENGTH_MISMATCH",
+                f"vestara_ewf_reader_stream_logical reported stream length mismatch (rc={rc}): {msg}",
+            )
+        op_code = _SHIM_OPERATIONAL_RC_TO_CODE.get(rc, "WORKER_INTERNAL_ERROR")
+        raise OperationalWorkerError(
+            op_code,
+            f"vestara_ewf_reader_stream_logical failed operationally (rc={rc}, code={op_code}): {msg}",
+        )
 
     post_parse_exec_count, post_parse_rwx = assert_no_rwx_mappings(stage="post_parse")
 
@@ -607,23 +867,34 @@ def execute_sandboxed_stream_verification(
     bps = int(c_meta.bytes_per_sector)
 
     if total_read != media_size:
-        raise EwfReadError(
-            f"Logical byte count mismatch: read={total_read}, media_size={media_size}"
+        raise ContainerIntegrityError(
+            "CONTAINER_STREAM_LENGTH_MISMATCH",
+            f"Logical byte count mismatch: read={total_read}, media_size={media_size}",
         )
     if req.expected_media_size_bytes is not None and media_size != req.expected_media_size_bytes:
-        raise EwfReadError(
-            f"media_size mismatch: expected={req.expected_media_size_bytes}, actual={media_size}"
+        raise ContainerIntegrityError(
+            "CONTAINER_MEDIA_SIZE_MISMATCH",
+            f"media_size mismatch: expected={req.expected_media_size_bytes}, actual={media_size}",
         )
     if not at_parse_start_checked:
-        raise EwfReadError("E01 logical stream delivered zero chunks")
+        raise ContainerIntegrityError(
+            "CONTAINER_EMPTY_STREAM",
+            "E01 logical stream delivered zero chunks",
+        )
 
     if parsed_ranges is None:
         raw_ranges = [
             (int(c_err_ranges[i].start_sector), int(c_err_ranges[i].sector_count))
             for i in range(int(c_meta.error_ranges_copied))
         ]
-        parsed_ranges = coalesce_bad_sector_ranges(
+        validated_pairs = validate_container_bad_sector_metadata(
             raw_ranges,
+            media_size_bytes=media_size,
+            bytes_per_sector=bps,
+            max_error_ranges=req.max_error_ranges,
+        )
+        parsed_ranges = coalesce_bad_sector_ranges(
+            validated_pairs,
             media_size_bytes=media_size,
             sector_size=bps,
             max_error_ranges=req.max_error_ranges,
@@ -637,15 +908,19 @@ def execute_sandboxed_stream_verification(
             max_error_ranges=req.max_error_ranges,
         )
         if parsed_ranges != expected_coalesced:
-            raise EwfReadError(
+            raise ContainerIntegrityError(
+                "CONTAINER_BAD_SECTOR_RANGES_MISMATCH",
                 f"E01 error2 bad-sector ranges mismatch: expected={expected_coalesced}, "
-                f"actual={parsed_ranges}"
+                f"actual={parsed_ranges}",
             )
 
     v1_dict: dict[str, Any] | None = None
     if req.compute_readable_extents_v1:
         if v1_hasher is None:
-            raise EwfReadError("ReadableExtentsV1Hasher did not receive any logical stream bytes")
+            raise ContainerIntegrityError(
+                "CONTAINER_EMPTY_STREAM",
+                "ReadableExtentsV1Hasher did not receive any logical stream bytes",
+            )
         v1_res = v1_hasher.finalize()
         v1_dict = {
             "readable_extents_sha256": v1_res.readable_extents_sha256,
@@ -665,32 +940,40 @@ def execute_sandboxed_stream_verification(
     stored_sha1 = bytes(c_meta.sha1_raw).hex() if c_meta.has_sha1 else None
 
     if stored_md5 is not None and not hmac.compare_digest(stored_md5, computed_md5):
-        raise EwfReadError(f"Stored E01 MD5 mismatch: stored={stored_md5}, computed={computed_md5}")
+        raise ContainerIntegrityError(
+            "CONTAINER_STORED_MD5_MISMATCH",
+            f"Stored E01 MD5 mismatch: stored={stored_md5}, computed={computed_md5}",
+        )
     if stored_sha1 is not None and not hmac.compare_digest(stored_sha1, computed_sha1):
-        raise EwfReadError(
-            f"Stored E01 SHA-1 mismatch: stored={stored_sha1}, computed={computed_sha1}"
+        raise ContainerIntegrityError(
+            "CONTAINER_STORED_SHA1_MISMATCH",
+            f"Stored E01 SHA-1 mismatch: stored={stored_sha1}, computed={computed_sha1}",
         )
     if req.expected_md5_hex is not None and not hmac.compare_digest(req.expected_md5_hex, computed_md5):
-        raise EwfReadError(
-            f"Expected MD5 mismatch: expected={req.expected_md5_hex}, computed={computed_md5}"
+        raise ContainerIntegrityError(
+            "CONTAINER_EXPECTED_MD5_MISMATCH",
+            f"Expected MD5 mismatch: expected={req.expected_md5_hex}, computed={computed_md5}",
         )
     if req.expected_sha1_hex is not None and not hmac.compare_digest(req.expected_sha1_hex, computed_sha1):
-        raise EwfReadError(
-            f"Expected SHA-1 mismatch: expected={req.expected_sha1_hex}, computed={computed_sha1}"
+        raise ContainerIntegrityError(
+            "CONTAINER_EXPECTED_SHA1_MISMATCH",
+            f"Expected SHA-1 mismatch: expected={req.expected_sha1_hex}, computed={computed_sha1}",
         )
     if req.expected_acquired_sha256 is not None and not hmac.compare_digest(
         req.expected_acquired_sha256, computed_sha256
     ):
-        raise EwfReadError(
+        raise ContainerIntegrityError(
+            "CONTAINER_ACQUIRED_SHA256_MISMATCH",
             f"Expected acquired_stream_sha256 mismatch: expected={req.expected_acquired_sha256}, "
-            f"computed={computed_sha256}"
+            f"computed={computed_sha256}",
         )
     if req.expected_acquired_blake2b is not None and not hmac.compare_digest(
         req.expected_acquired_blake2b, computed_blake2b
     ):
-        raise EwfReadError(
+        raise ContainerIntegrityError(
+            "CONTAINER_ACQUIRED_BLAKE2B_MISMATCH",
             f"Expected acquired_stream_blake2b mismatch: expected={req.expected_acquired_blake2b}, "
-            f"computed={computed_blake2b}"
+            f"computed={computed_blake2b}",
         )
 
     headers = {
@@ -799,6 +1082,39 @@ def _canonical_json_bytes(obj: Mapping[str, Any]) -> bytes:
     return json.dumps(obj, sort_keys=True, separators=(",", ":"), ensure_ascii=True).encode("utf-8")
 
 
+def _classify_worker_exception(exc: BaseException) -> tuple[str, str]:
+    """Classify worker exceptions strictly by exact Python type and closed error code.
+
+    Never inspects exception message text, stderr, or binary names. Unknown or
+    ambiguous exceptions default fail-safe to `OPERATIONAL_ERROR`.
+    """
+    if isinstance(exc, ContainerIntegrityError):
+        code = getattr(exc, "error_code", None)
+        if type(code) is str and code in CONTAINER_INTEGRITY_ERROR_CODES:
+            return ERROR_CLASS_CONTAINER_INTEGRITY, code
+        return ERROR_CLASS_OPERATIONAL, "WORKER_INTERNAL_ERROR"
+    if isinstance(exc, OperationalWorkerError):
+        code = getattr(exc, "error_code", None)
+        if type(code) is str and code in OPERATIONAL_ERROR_CODES:
+            return ERROR_CLASS_OPERATIONAL, code
+        return ERROR_CLASS_OPERATIONAL, "WORKER_INTERNAL_ERROR"
+    if isinstance(exc, MemoryError):
+        return ERROR_CLASS_OPERATIONAL, "RESOURCE_EXHAUSTION"
+    if isinstance(exc, SandboxRequestValidationError):
+        return ERROR_CLASS_OPERATIONAL, "REQUEST_VALIDATION_FAILED"
+    if isinstance(exc, SandboxWxeViolationError):
+        return ERROR_CLASS_OPERATIONAL, "SANDBOX_WXE_VIOLATION"
+    if isinstance(exc, SeccompInstallError):
+        return ERROR_CLASS_OPERATIONAL, "SANDBOX_SECCOMP_FAILED"
+    if isinstance(exc, (EwfShimLoadError, UnsafeEvidencePathError)):
+        return ERROR_CLASS_OPERATIONAL, "SHIM_LOAD_FAILED"
+    if isinstance(exc, EwfIsolationError):
+        return ERROR_CLASS_OPERATIONAL, "SHIM_ISOLATION_FAILED"
+    if isinstance(exc, OSError):
+        return ERROR_CLASS_OPERATIONAL, "SHIM_IO_OR_OS_ERROR"
+    return ERROR_CLASS_OPERATIONAL, "WORKER_INTERNAL_ERROR"
+
+
 def run_worker_main() -> int:
     """Execute the full hardened worker pipeline and write canonical JSON to fd `3`."""
     try:
@@ -845,10 +1161,13 @@ def run_worker_main() -> int:
         _write_all_fd(RESPONSE_FD, _canonical_json_bytes(result))
         return 0
     except BaseException as exc:
+        error_class, error_code = _classify_worker_exception(exc)
         err_payload = _canonical_json_bytes(
             {
                 "schema_version": WORKER_RESPONSE_SCHEMA_VERSION,
                 "ok": False,
+                "error_class": error_class,
+                "error_code": error_code,
                 "error_type": type(exc).__name__,
                 "error_message": str(exc)[:4096],
             }
@@ -858,7 +1177,9 @@ def run_worker_main() -> int:
         except OSError:
             pass
         try:
-            sys.stderr.write(f"ewf_verify_worker error ({type(exc).__name__}): {exc}\n")
+            sys.stderr.write(
+                f"ewf_verify_worker error ({error_class}/{error_code} {type(exc).__name__}): {exc}\n"
+            )
             sys.stderr.flush()
         except OSError:
             pass

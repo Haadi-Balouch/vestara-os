@@ -239,6 +239,10 @@ override_dh_auto_install:
 	find $(PKG_DIR)/usr/share/vestara/testdata -type d -name __pycache__ -prune -exec rm -rf {} +
 	find $(PKG_DIR)/usr/share/vestara/testdata -type f \( -name '*.pyc' -o -name '*.pyo' \) -delete
 
+	# Install desktop launcher for the local-only VESTARA Forensic Workstation GUI.
+	install -D -m 0644 $(CURDIR)/debian/vestara-workstation.desktop \
+		$(PKG_DIR)/usr/share/applications/vestara-workstation.desktop
+
 	# Install package documentation.
 	install -D -m 0644 $(CURDIR)/docs/limitations.md \
 		$(PKG_DIR)/usr/share/doc/$(PKG_NAME)/limitations.md

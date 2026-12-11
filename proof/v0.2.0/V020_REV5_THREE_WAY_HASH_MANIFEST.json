@@ -1,0 +1,931 @@
+{
+  "schema_version": 1,
+  "generated_utc": "2026-12-11T19:55:00Z",
+  "release_candidate": "VESTARA OS v0.2.0 (Approved Rev5 Source)",
+  "governance": {
+    "branch": "remediation/0.2.0-hold",
+    "head_commit": "e1f525dd9744b8581ea89f0612fb8390694dbf96",
+    "develop_0_2_0_commit": "2b483db6cf04e0199d31a6da07381bf2f1817364",
+    "git_staged_count": 0,
+    "patch_reverse_check_rc": 0,
+    "committed_or_released": false,
+    "restricted_paths_untouched": [
+      "kernel/",
+      "docs/architecture/",
+      "proof/v0.2.0/"
+    ]
+  },
+  "artifacts": {
+    "rev5_33_file_patch": {
+      "filename": "V020_33_FILE_DIFF_REV5.patch",
+      "size_bytes": 391694,
+      "sha256": "7eed07a78a45630dbf4e407aa59f3d6b8ca6142e55e10d84b8f45f5d84d2305d"
+    },
+    "vestara_tools_deb": {
+      "filename": "vestara-tools_0.2.0-1_amd64.deb",
+      "local_copy": "vestara-tools_0.2.0-1_amd64-rev5.deb",
+      "size_bytes": 262828,
+      "sha256": "78d21d93b9152cae7e7e4bb1bdd02d291e16b34ae0d7eebafd747acb3db13d9b",
+      "libewf2_dpkg_version": "20140816-1+b1"
+    },
+    "live_iso": {
+      "filename": "vestara-os-0.2.0-custom-amd64.iso",
+      "local_copy": "vestara-os-0.2.0-custom-amd64-rev5.iso",
+      "size_bytes": 373293056,
+      "sha256": "f84d28d394ca46b12088496dd94cf5458e2eec405a37d7673886215af1b70824"
+    },
+    "live_iso_package_manifest": {
+      "filename": "vestara-os-0.2.0-custom-amd64.packages",
+      "size_bytes": 8558,
+      "sha256": "0879f15d8bf33f0ffde98d3545b4c3c48178323684961e4f006893e67f041059"
+    }
+  },
+  "summary": {
+    "rev5_patch_files_verified": 33,
+    "packaged_python_and_static_files_verified": 51,
+    "packaged_desktop_and_doc_files_verified": 3,
+    "packaged_files_total_three_way_matched": 54,
+    "native_elf_binaries_matched": 2,
+    "booted_iso_postinst_pyc_files": 44,
+    "extra_unexpected_files_in_deb": 0,
+    "extra_unexpected_non_pyc_files_in_booted_iso": 0,
+    "mismatches": 0,
+    "verdict": "SOURCE_TO_DEB_TO_BOOTED_ISO_MATCH=EXACT"
+  },
+  "booted_iso_doctor_clarification": {
+    "healthy": true,
+    "kernel_release": "6.12.117-vestara",
+    "is_vestara_kernel": true,
+    "kernel_protection_sysfs_present": true,
+    "kernel_autoprotect_enabled": null,
+    "kernel_lockdown_mode": "integrity",
+    "kernel_module_sig_enforced": true,
+    "key_store_dir_default": "/root/.config/vestara/keys",
+    "native_launcher_status": {
+      "elf_magic_ok": true,
+      "exists": true,
+      "expected_sha256": "2cb68302080bba0bad468b8e9bf20ad3d08d69a40d5778cf43a55e95d4f1ba6f",
+      "is_regular_file": true,
+      "is_symlink": false,
+      "issues": [],
+      "manifest_sha256_match": true,
+      "mode": "0o555",
+      "non_writable": true,
+      "ok": true,
+      "path": "/usr/lib/vestara/vestara_ewf_sandbox_launcher",
+      "root_owned": true,
+      "sha256": "2cb68302080bba0bad468b8e9bf20ad3d08d69a40d5778cf43a55e95d4f1ba6f",
+      "uid": 0
+    },
+    "native_shim_status": {
+      "elf_magic_ok": true,
+      "exists": true,
+      "expected_sha256": "ffbcd399d2eee5735f461c8e9c37de71133496356fca17626d97efc7c21c8328",
+      "is_regular_file": true,
+      "is_symlink": false,
+      "issues": [],
+      "manifest_sha256_match": true,
+      "mode": "0o555",
+      "non_writable": true,
+      "ok": true,
+      "path": "/usr/lib/vestara/libvestara_ewf_shim.so",
+      "root_owned": true,
+      "sha256": "ffbcd399d2eee5735f461c8e9c37de71133496356fca17626d97efc7c21c8328",
+      "uid": 0
+    },
+    "note": "In iso_rev5_validate.log, jq queried a non-existent top-level key 'native_artifacts_status' (producing null); the actual doctor keys 'native_launcher_status' and 'native_shim_status' are populated and healthy above. 'kernel_autoprotect_enabled' is genuinely null because vestara_autoprotect sysfs toggle was not active; explicit per-device F2 protection was verified directly."
+  },
+  "packaged_files_three_way": [
+    {
+      "category": "python_or_static_runtime",
+      "in_rev5_33_file_patch": false,
+      "source_path": "vestara/src/vestara/__init__.py",
+      "installed_path": "/usr/share/vestara/python/vestara/__init__.py",
+      "size_bytes": 98,
+      "source_sha256": "e14e69fa6e513eb41b3365d09e6eda4a76ad4ddbcc29383bd254cb5a79d9cecd",
+      "deb_sha256": "e14e69fa6e513eb41b3365d09e6eda4a76ad4ddbcc29383bd254cb5a79d9cecd",
+      "booted_iso_sha256": "e14e69fa6e513eb41b3365d09e6eda4a76ad4ddbcc29383bd254cb5a79d9cecd",
+      "exact_three_way_match": true
+    },
+    {
+      "category": "python_or_static_runtime",
+      "in_rev5_33_file_patch": false,
+      "source_path": "vestara/src/vestara/case/__init__.py",
+      "installed_path": "/usr/share/vestara/python/vestara/case/__init__.py",
+      "size_bytes": 44,
+      "source_sha256": "39c5cd3f08c3c9b5ad73100bd08845b4a88c12b1cfe31ba0520a4c28f6e96063",
+      "deb_sha256": "39c5cd3f08c3c9b5ad73100bd08845b4a88c12b1cfe31ba0520a4c28f6e96063",
+      "booted_iso_sha256": "39c5cd3f08c3c9b5ad73100bd08845b4a88c12b1cfe31ba0520a4c28f6e96063",
+      "exact_three_way_match": true
+    },
+    {
+      "category": "python_or_static_runtime",
+      "in_rev5_33_file_patch": true,
+      "source_path": "vestara/src/vestara/case/db.py",
+      "installed_path": "/usr/share/vestara/python/vestara/case/db.py",
+      "size_bytes": 33055,
+      "source_sha256": "64b8393564ba924bacafab83db321e9cb65ecdec4f91d57d9077734c03c796c8",
+      "deb_sha256": "64b8393564ba924bacafab83db321e9cb65ecdec4f91d57d9077734c03c796c8",
+      "booted_iso_sha256": "64b8393564ba924bacafab83db321e9cb65ecdec4f91d57d9077734c03c796c8",
+      "exact_three_way_match": true
+    },
+    {
+      "category": "python_or_static_runtime",
+      "in_rev5_33_file_patch": false,
+      "source_path": "vestara/src/vestara/case/migration.py",
+      "installed_path": "/usr/share/vestara/python/vestara/case/migration.py",
+      "size_bytes": 84935,
+      "source_sha256": "2d6d4d990a0181711b348360bbd8a810c938cc7b0b43cd38172d2225f0821f06",
+      "deb_sha256": "2d6d4d990a0181711b348360bbd8a810c938cc7b0b43cd38172d2225f0821f06",
+      "booted_iso_sha256": "2d6d4d990a0181711b348360bbd8a810c938cc7b0b43cd38172d2225f0821f06",
+      "exact_three_way_match": true
+    },
+    {
+      "category": "python_or_static_runtime",
+      "in_rev5_33_file_patch": false,
+      "source_path": "vestara/src/vestara/cli/__init__.py",
+      "installed_path": "/usr/share/vestara/python/vestara/cli/__init__.py",
+      "size_bytes": 44,
+      "source_sha256": "39c5cd3f08c3c9b5ad73100bd08845b4a88c12b1cfe31ba0520a4c28f6e96063",
+      "deb_sha256": "39c5cd3f08c3c9b5ad73100bd08845b4a88c12b1cfe31ba0520a4c28f6e96063",
+      "booted_iso_sha256": "39c5cd3f08c3c9b5ad73100bd08845b4a88c12b1cfe31ba0520a4c28f6e96063",
+      "exact_three_way_match": true
+    },
+    {
+      "category": "python_or_static_runtime",
+      "in_rev5_33_file_patch": true,
+      "source_path": "vestara/src/vestara/cli/main.py",
+      "installed_path": "/usr/share/vestara/python/vestara/cli/main.py",
+      "size_bytes": 39255,
+      "source_sha256": "30501463012deb747d490d23d582ff9be8ab24462ff756338c99c10e3333e485",
+      "deb_sha256": "30501463012deb747d490d23d582ff9be8ab24462ff756338c99c10e3333e485",
+      "booted_iso_sha256": "30501463012deb747d490d23d582ff9be8ab24462ff756338c99c10e3333e485",
+      "exact_three_way_match": true
+    },
+    {
+      "category": "python_or_static_runtime",
+      "in_rev5_33_file_patch": false,
+      "source_path": "vestara/src/vestara/common/__init__.py",
+      "installed_path": "/usr/share/vestara/python/vestara/common/__init__.py",
+      "size_bytes": 44,
+      "source_sha256": "39c5cd3f08c3c9b5ad73100bd08845b4a88c12b1cfe31ba0520a4c28f6e96063",
+      "deb_sha256": "39c5cd3f08c3c9b5ad73100bd08845b4a88c12b1cfe31ba0520a4c28f6e96063",
+      "booted_iso_sha256": "39c5cd3f08c3c9b5ad73100bd08845b4a88c12b1cfe31ba0520a4c28f6e96063",
+      "exact_three_way_match": true
+    },
+    {
+      "category": "python_or_static_runtime",
+      "in_rev5_33_file_patch": true,
+      "source_path": "vestara/src/vestara/common/ed25519.py",
+      "installed_path": "/usr/share/vestara/python/vestara/common/ed25519.py",
+      "size_bytes": 26767,
+      "source_sha256": "44de826268af87028dcb17fe562579aa0ba74e69f40275a1ca81f8ded1d71ac9",
+      "deb_sha256": "44de826268af87028dcb17fe562579aa0ba74e69f40275a1ca81f8ded1d71ac9",
+      "booted_iso_sha256": "44de826268af87028dcb17fe562579aa0ba74e69f40275a1ca81f8ded1d71ac9",
+      "exact_three_way_match": true
+    },
+    {
+      "category": "python_or_static_runtime",
+      "in_rev5_33_file_patch": false,
+      "source_path": "vestara/src/vestara/common/hashing.py",
+      "installed_path": "/usr/share/vestara/python/vestara/common/hashing.py",
+      "size_bytes": 3482,
+      "source_sha256": "b3d1aaf0a6121049952c7ce6d42c3647bb5e82c90f8d959c7cd4ad0cf5a3827d",
+      "deb_sha256": "b3d1aaf0a6121049952c7ce6d42c3647bb5e82c90f8d959c7cd4ad0cf5a3827d",
+      "booted_iso_sha256": "b3d1aaf0a6121049952c7ce6d42c3647bb5e82c90f8d959c7cd4ad0cf5a3827d",
+      "exact_three_way_match": true
+    },
+    {
+      "category": "python_or_static_runtime",
+      "in_rev5_33_file_patch": false,
+      "source_path": "vestara/src/vestara/common/time.py",
+      "installed_path": "/usr/share/vestara/python/vestara/common/time.py",
+      "size_bytes": 1148,
+      "source_sha256": "10a701858f72c851a2d157eba0e133c964ac7afbbacd0188bc4b329abd5fb731",
+      "deb_sha256": "10a701858f72c851a2d157eba0e133c964ac7afbbacd0188bc4b329abd5fb731",
+      "booted_iso_sha256": "10a701858f72c851a2d157eba0e133c964ac7afbbacd0188bc4b329abd5fb731",
+      "exact_three_way_match": true
+    },
+    {
+      "category": "python_or_static_runtime",
+      "in_rev5_33_file_patch": false,
+      "source_path": "vestara/src/vestara/correlation/__init__.py",
+      "installed_path": "/usr/share/vestara/python/vestara/correlation/__init__.py",
+      "size_bytes": 44,
+      "source_sha256": "39c5cd3f08c3c9b5ad73100bd08845b4a88c12b1cfe31ba0520a4c28f6e96063",
+      "deb_sha256": "39c5cd3f08c3c9b5ad73100bd08845b4a88c12b1cfe31ba0520a4c28f6e96063",
+      "booted_iso_sha256": "39c5cd3f08c3c9b5ad73100bd08845b4a88c12b1cfe31ba0520a4c28f6e96063",
+      "exact_three_way_match": true
+    },
+    {
+      "category": "python_or_static_runtime",
+      "in_rev5_33_file_patch": true,
+      "source_path": "vestara/src/vestara/correlation/engine.py",
+      "installed_path": "/usr/share/vestara/python/vestara/correlation/engine.py",
+      "size_bytes": 31410,
+      "source_sha256": "0fa06cd0ae8dce3c3d1d4c614671f876eed8b19a6890f6cb8e580a12e936afd1",
+      "deb_sha256": "0fa06cd0ae8dce3c3d1d4c614671f876eed8b19a6890f6cb8e580a12e936afd1",
+      "booted_iso_sha256": "0fa06cd0ae8dce3c3d1d4c614671f876eed8b19a6890f6cb8e580a12e936afd1",
+      "exact_three_way_match": true
+    },
+    {
+      "category": "python_or_static_runtime",
+      "in_rev5_33_file_patch": false,
+      "source_path": "vestara/src/vestara/dashboard/__init__.py",
+      "installed_path": "/usr/share/vestara/python/vestara/dashboard/__init__.py",
+      "size_bytes": 44,
+      "source_sha256": "39c5cd3f08c3c9b5ad73100bd08845b4a88c12b1cfe31ba0520a4c28f6e96063",
+      "deb_sha256": "39c5cd3f08c3c9b5ad73100bd08845b4a88c12b1cfe31ba0520a4c28f6e96063",
+      "booted_iso_sha256": "39c5cd3f08c3c9b5ad73100bd08845b4a88c12b1cfe31ba0520a4c28f6e96063",
+      "exact_three_way_match": true
+    },
+    {
+      "category": "python_or_static_runtime",
+      "in_rev5_33_file_patch": true,
+      "source_path": "vestara/src/vestara/dashboard/jobs.py",
+      "installed_path": "/usr/share/vestara/python/vestara/dashboard/jobs.py",
+      "size_bytes": 4840,
+      "source_sha256": "377d4852e9e429a5f53d7b4368df7728ec239ac2285f146fa9f7ef48bfeee7ae",
+      "deb_sha256": "377d4852e9e429a5f53d7b4368df7728ec239ac2285f146fa9f7ef48bfeee7ae",
+      "booted_iso_sha256": "377d4852e9e429a5f53d7b4368df7728ec239ac2285f146fa9f7ef48bfeee7ae",
+      "exact_three_way_match": true
+    },
+    {
+      "category": "python_or_static_runtime",
+      "in_rev5_33_file_patch": true,
+      "source_path": "vestara/src/vestara/dashboard/server.py",
+      "installed_path": "/usr/share/vestara/python/vestara/dashboard/server.py",
+      "size_bytes": 69691,
+      "source_sha256": "b8b13e2bc0cf389e37ef4fe93cbd457bff8ad34c3049e74231b623b2b9c0ddc2",
+      "deb_sha256": "b8b13e2bc0cf389e37ef4fe93cbd457bff8ad34c3049e74231b623b2b9c0ddc2",
+      "booted_iso_sha256": "b8b13e2bc0cf389e37ef4fe93cbd457bff8ad34c3049e74231b623b2b9c0ddc2",
+      "exact_three_way_match": true
+    },
+    {
+      "category": "python_or_static_runtime",
+      "in_rev5_33_file_patch": true,
+      "source_path": "vestara/src/vestara/dashboard/static/index.html",
+      "installed_path": "/usr/share/vestara/python/vestara/dashboard/static/index.html",
+      "size_bytes": 33986,
+      "source_sha256": "98f61bb90074717d3502577beb3c8b66671d73f79d793b263c18ed32f50e9079",
+      "deb_sha256": "98f61bb90074717d3502577beb3c8b66671d73f79d793b263c18ed32f50e9079",
+      "booted_iso_sha256": "98f61bb90074717d3502577beb3c8b66671d73f79d793b263c18ed32f50e9079",
+      "exact_three_way_match": true
+    },
+    {
+      "category": "python_or_static_runtime",
+      "in_rev5_33_file_patch": true,
+      "source_path": "vestara/src/vestara/dashboard/static/workstation.css",
+      "installed_path": "/usr/share/vestara/python/vestara/dashboard/static/workstation.css",
+      "size_bytes": 15403,
+      "source_sha256": "cc5201c0ed3ac70949bbc1b53c57b81a4b77d9c1ecb370a909a268ae914e3f1c",
+      "deb_sha256": "cc5201c0ed3ac70949bbc1b53c57b81a4b77d9c1ecb370a909a268ae914e3f1c",
+      "booted_iso_sha256": "cc5201c0ed3ac70949bbc1b53c57b81a4b77d9c1ecb370a909a268ae914e3f1c",
+      "exact_three_way_match": true
+    },
+    {
+      "category": "python_or_static_runtime",
+      "in_rev5_33_file_patch": true,
+      "source_path": "vestara/src/vestara/dashboard/static/workstation.js",
+      "installed_path": "/usr/share/vestara/python/vestara/dashboard/static/workstation.js",
+      "size_bytes": 52228,
+      "source_sha256": "28d433511908b2a39170f511609c4fc4eedc8c850ef90afd880516b4fbcd1540",
+      "deb_sha256": "28d433511908b2a39170f511609c4fc4eedc8c850ef90afd880516b4fbcd1540",
+      "booted_iso_sha256": "28d433511908b2a39170f511609c4fc4eedc8c850ef90afd880516b4fbcd1540",
+      "exact_three_way_match": true
+    },
+    {
+      "category": "python_or_static_runtime",
+      "in_rev5_33_file_patch": false,
+      "source_path": "vestara/src/vestara/diagnostics/__init__.py",
+      "installed_path": "/usr/share/vestara/python/vestara/diagnostics/__init__.py",
+      "size_bytes": 114,
+      "source_sha256": "9709f6472c7cd444daf9b49f8a363f86e4af3a900d433698fd195c2a14148fdc",
+      "deb_sha256": "9709f6472c7cd444daf9b49f8a363f86e4af3a900d433698fd195c2a14148fdc",
+      "booted_iso_sha256": "9709f6472c7cd444daf9b49f8a363f86e4af3a900d433698fd195c2a14148fdc",
+      "exact_three_way_match": true
+    },
+    {
+      "category": "python_or_static_runtime",
+      "in_rev5_33_file_patch": true,
+      "source_path": "vestara/src/vestara/diagnostics/doctor.py",
+      "installed_path": "/usr/share/vestara/python/vestara/diagnostics/doctor.py",
+      "size_bytes": 23713,
+      "source_sha256": "9ea7e4d21acccdb07ad14bcaaa94c14841a57f004dae0ca17e22843ed44f009e",
+      "deb_sha256": "9ea7e4d21acccdb07ad14bcaaa94c14841a57f004dae0ca17e22843ed44f009e",
+      "booted_iso_sha256": "9ea7e4d21acccdb07ad14bcaaa94c14841a57f004dae0ca17e22843ed44f009e",
+      "exact_three_way_match": true
+    },
+    {
+      "category": "python_or_static_runtime",
+      "in_rev5_33_file_patch": false,
+      "source_path": "vestara/src/vestara/evidence/__init__.py",
+      "installed_path": "/usr/share/vestara/python/vestara/evidence/__init__.py",
+      "size_bytes": 44,
+      "source_sha256": "39c5cd3f08c3c9b5ad73100bd08845b4a88c12b1cfe31ba0520a4c28f6e96063",
+      "deb_sha256": "39c5cd3f08c3c9b5ad73100bd08845b4a88c12b1cfe31ba0520a4c28f6e96063",
+      "booted_iso_sha256": "39c5cd3f08c3c9b5ad73100bd08845b4a88c12b1cfe31ba0520a4c28f6e96063",
+      "exact_three_way_match": true
+    },
+    {
+      "category": "python_or_static_runtime",
+      "in_rev5_33_file_patch": false,
+      "source_path": "vestara/src/vestara/evidence/_native/build_sandbox_launcher.py",
+      "installed_path": "/usr/share/vestara/python/vestara/evidence/_native/build_sandbox_launcher.py",
+      "size_bytes": 10871,
+      "source_sha256": "4dadc9c56a1f1644480fb45c04d1a10c9fe33aeeca40bec92ff7f4fe5d81c48b",
+      "deb_sha256": "4dadc9c56a1f1644480fb45c04d1a10c9fe33aeeca40bec92ff7f4fe5d81c48b",
+      "booted_iso_sha256": "4dadc9c56a1f1644480fb45c04d1a10c9fe33aeeca40bec92ff7f4fe5d81c48b",
+      "exact_three_way_match": true
+    },
+    {
+      "category": "python_or_static_runtime",
+      "in_rev5_33_file_patch": false,
+      "source_path": "vestara/src/vestara/evidence/_native/build_shim.py",
+      "installed_path": "/usr/share/vestara/python/vestara/evidence/_native/build_shim.py",
+      "size_bytes": 15181,
+      "source_sha256": "bd13c3775b7d3f2c56eccc71b8781f1833a5d069f3e33541162aee8c3f27e04c",
+      "deb_sha256": "bd13c3775b7d3f2c56eccc71b8781f1833a5d069f3e33541162aee8c3f27e04c",
+      "booted_iso_sha256": "bd13c3775b7d3f2c56eccc71b8781f1833a5d069f3e33541162aee8c3f27e04c",
+      "exact_three_way_match": true
+    },
+    {
+      "category": "python_or_static_runtime",
+      "in_rev5_33_file_patch": false,
+      "source_path": "vestara/src/vestara/evidence/acquire.py",
+      "installed_path": "/usr/share/vestara/python/vestara/evidence/acquire.py",
+      "size_bytes": 3265,
+      "source_sha256": "3d3fbae14b4dc327e33e7b68c0fce403ee38c73b506898df6ed08fb48bb82cf4",
+      "deb_sha256": "3d3fbae14b4dc327e33e7b68c0fce403ee38c73b506898df6ed08fb48bb82cf4",
+      "booted_iso_sha256": "3d3fbae14b4dc327e33e7b68c0fce403ee38c73b506898df6ed08fb48bb82cf4",
+      "exact_three_way_match": true
+    },
+    {
+      "category": "python_or_static_runtime",
+      "in_rev5_33_file_patch": false,
+      "source_path": "vestara/src/vestara/evidence/capacity.py",
+      "installed_path": "/usr/share/vestara/python/vestara/evidence/capacity.py",
+      "size_bytes": 29085,
+      "source_sha256": "035ab29b68c15f554901f6f29f5e0a943bc0b2eaa9b06becb9790eeae63edcb8",
+      "deb_sha256": "035ab29b68c15f554901f6f29f5e0a943bc0b2eaa9b06becb9790eeae63edcb8",
+      "booted_iso_sha256": "035ab29b68c15f554901f6f29f5e0a943bc0b2eaa9b06becb9790eeae63edcb8",
+      "exact_three_way_match": true
+    },
+    {
+      "category": "python_or_static_runtime",
+      "in_rev5_33_file_patch": false,
+      "source_path": "vestara/src/vestara/evidence/commit_recovery.py",
+      "installed_path": "/usr/share/vestara/python/vestara/evidence/commit_recovery.py",
+      "size_bytes": 180434,
+      "source_sha256": "09794ecb48475bb9092aa60c217b611e2c60c654e9f2d940bbe9c6ad984573e1",
+      "deb_sha256": "09794ecb48475bb9092aa60c217b611e2c60c654e9f2d940bbe9c6ad984573e1",
+      "booted_iso_sha256": "09794ecb48475bb9092aa60c217b611e2c60c654e9f2d940bbe9c6ad984573e1",
+      "exact_three_way_match": true
+    },
+    {
+      "category": "python_or_static_runtime",
+      "in_rev5_33_file_patch": false,
+      "source_path": "vestara/src/vestara/evidence/custody.py",
+      "installed_path": "/usr/share/vestara/python/vestara/evidence/custody.py",
+      "size_bytes": 18178,
+      "source_sha256": "60d846be3dd6743c963515280f3188493c03609dabb3123e9225ec8375c0e4f0",
+      "deb_sha256": "60d846be3dd6743c963515280f3188493c03609dabb3123e9225ec8375c0e4f0",
+      "booted_iso_sha256": "60d846be3dd6743c963515280f3188493c03609dabb3123e9225ec8375c0e4f0",
+      "exact_three_way_match": true
+    },
+    {
+      "category": "python_or_static_runtime",
+      "in_rev5_33_file_patch": false,
+      "source_path": "vestara/src/vestara/evidence/devices.py",
+      "installed_path": "/usr/share/vestara/python/vestara/evidence/devices.py",
+      "size_bytes": 5363,
+      "source_sha256": "b3efdb8a4f848dcfcb134c1733abcccc7ea6542ba826e3dcf1f569fb8b26dd24",
+      "deb_sha256": "b3efdb8a4f848dcfcb134c1733abcccc7ea6542ba826e3dcf1f569fb8b26dd24",
+      "booted_iso_sha256": "b3efdb8a4f848dcfcb134c1733abcccc7ea6542ba826e3dcf1f569fb8b26dd24",
+      "exact_three_way_match": true
+    },
+    {
+      "category": "python_or_static_runtime",
+      "in_rev5_33_file_patch": false,
+      "source_path": "vestara/src/vestara/evidence/durability.py",
+      "installed_path": "/usr/share/vestara/python/vestara/evidence/durability.py",
+      "size_bytes": 97906,
+      "source_sha256": "b73b0c87325358d5c89b557e8ba046cde554eec2cbeda794a7d803704ccd9232",
+      "deb_sha256": "b73b0c87325358d5c89b557e8ba046cde554eec2cbeda794a7d803704ccd9232",
+      "booted_iso_sha256": "b73b0c87325358d5c89b557e8ba046cde554eec2cbeda794a7d803704ccd9232",
+      "exact_three_way_match": true
+    },
+    {
+      "category": "python_or_static_runtime",
+      "in_rev5_33_file_patch": false,
+      "source_path": "vestara/src/vestara/evidence/e01_acquire.py",
+      "installed_path": "/usr/share/vestara/python/vestara/evidence/e01_acquire.py",
+      "size_bytes": 81717,
+      "source_sha256": "49bef49df1933291c23dc8c6ebf16a0b395c6c491f977054d9fa6d863876893f",
+      "deb_sha256": "49bef49df1933291c23dc8c6ebf16a0b395c6c491f977054d9fa6d863876893f",
+      "booted_iso_sha256": "49bef49df1933291c23dc8c6ebf16a0b395c6c491f977054d9fa6d863876893f",
+      "exact_three_way_match": true
+    },
+    {
+      "category": "python_or_static_runtime",
+      "in_rev5_33_file_patch": true,
+      "source_path": "vestara/src/vestara/evidence/e01_verify.py",
+      "installed_path": "/usr/share/vestara/python/vestara/evidence/e01_verify.py",
+      "size_bytes": 83704,
+      "source_sha256": "eda689e1900d06e75e723204665774fc39d3f7f31ec7c3b525757485d7bfc2c3",
+      "deb_sha256": "eda689e1900d06e75e723204665774fc39d3f7f31ec7c3b525757485d7bfc2c3",
+      "booted_iso_sha256": "eda689e1900d06e75e723204665774fc39d3f7f31ec7c3b525757485d7bfc2c3",
+      "exact_three_way_match": true
+    },
+    {
+      "category": "python_or_static_runtime",
+      "in_rev5_33_file_patch": false,
+      "source_path": "vestara/src/vestara/evidence/ewf_hashing.py",
+      "installed_path": "/usr/share/vestara/python/vestara/evidence/ewf_hashing.py",
+      "size_bytes": 28016,
+      "source_sha256": "518f5234b39227640e02cbae82d43202b2b9c55615197bd3d3057021e8fd1fe9",
+      "deb_sha256": "518f5234b39227640e02cbae82d43202b2b9c55615197bd3d3057021e8fd1fe9",
+      "booted_iso_sha256": "518f5234b39227640e02cbae82d43202b2b9c55615197bd3d3057021e8fd1fe9",
+      "exact_three_way_match": true
+    },
+    {
+      "category": "python_or_static_runtime",
+      "in_rev5_33_file_patch": false,
+      "source_path": "vestara/src/vestara/evidence/ewf_seccomp.py",
+      "installed_path": "/usr/share/vestara/python/vestara/evidence/ewf_seccomp.py",
+      "size_bytes": 14169,
+      "source_sha256": "a9d2bc0aaa3783e442d49819d40eb3b83325232cda86bd51ff9729dd9371f85b",
+      "deb_sha256": "a9d2bc0aaa3783e442d49819d40eb3b83325232cda86bd51ff9729dd9371f85b",
+      "booted_iso_sha256": "a9d2bc0aaa3783e442d49819d40eb3b83325232cda86bd51ff9729dd9371f85b",
+      "exact_three_way_match": true
+    },
+    {
+      "category": "python_or_static_runtime",
+      "in_rev5_33_file_patch": false,
+      "source_path": "vestara/src/vestara/evidence/ewf_shim.py",
+      "installed_path": "/usr/share/vestara/python/vestara/evidence/ewf_shim.py",
+      "size_bytes": 91248,
+      "source_sha256": "dcda8d6d4c0428c42f5a2d66f8d5ea6c0472461f133c033c54f55157e753965e",
+      "deb_sha256": "dcda8d6d4c0428c42f5a2d66f8d5ea6c0472461f133c033c54f55157e753965e",
+      "booted_iso_sha256": "dcda8d6d4c0428c42f5a2d66f8d5ea6c0472461f133c033c54f55157e753965e",
+      "exact_three_way_match": true
+    },
+    {
+      "category": "python_or_static_runtime",
+      "in_rev5_33_file_patch": false,
+      "source_path": "vestara/src/vestara/evidence/ewf_verify_snapshot.py",
+      "installed_path": "/usr/share/vestara/python/vestara/evidence/ewf_verify_snapshot.py",
+      "size_bytes": 84980,
+      "source_sha256": "30361daf22703b8b2564ecbc754fd7f02df29c75a05cae4c13ffdba6ad934fad",
+      "deb_sha256": "30361daf22703b8b2564ecbc754fd7f02df29c75a05cae4c13ffdba6ad934fad",
+      "booted_iso_sha256": "30361daf22703b8b2564ecbc754fd7f02df29c75a05cae4c13ffdba6ad934fad",
+      "exact_three_way_match": true
+    },
+    {
+      "category": "python_or_static_runtime",
+      "in_rev5_33_file_patch": false,
+      "source_path": "vestara/src/vestara/evidence/ewf_verify_worker.py",
+      "installed_path": "/usr/share/vestara/python/vestara/evidence/ewf_verify_worker.py",
+      "size_bytes": 48062,
+      "source_sha256": "f58818b5993aecd800d125a3919f3e860af96d898b1914ac61a7b13613cf6834",
+      "deb_sha256": "f58818b5993aecd800d125a3919f3e860af96d898b1914ac61a7b13613cf6834",
+      "booted_iso_sha256": "f58818b5993aecd800d125a3919f3e860af96d898b1914ac61a7b13613cf6834",
+      "exact_three_way_match": true
+    },
+    {
+      "category": "python_or_static_runtime",
+      "in_rev5_33_file_patch": false,
+      "source_path": "vestara/src/vestara/evidence/manifest.py",
+      "installed_path": "/usr/share/vestara/python/vestara/evidence/manifest.py",
+      "size_bytes": 12958,
+      "source_sha256": "35491c8093f7bffefb94c3af0375d78d912c20b1b8d0c204179540ad4866f905",
+      "deb_sha256": "35491c8093f7bffefb94c3af0375d78d912c20b1b8d0c204179540ad4866f905",
+      "booted_iso_sha256": "35491c8093f7bffefb94c3af0375d78d912c20b1b8d0c204179540ad4866f905",
+      "exact_three_way_match": true
+    },
+    {
+      "category": "python_or_static_runtime",
+      "in_rev5_33_file_patch": false,
+      "source_path": "vestara/src/vestara/evidence/mount.py",
+      "installed_path": "/usr/share/vestara/python/vestara/evidence/mount.py",
+      "size_bytes": 3072,
+      "source_sha256": "93a2e2a66dd990c00f4d846a7797bfc952367e4ce6b95b12795bc6f61c2f4b53",
+      "deb_sha256": "93a2e2a66dd990c00f4d846a7797bfc952367e4ce6b95b12795bc6f61c2f4b53",
+      "booted_iso_sha256": "93a2e2a66dd990c00f4d846a7797bfc952367e4ce6b95b12795bc6f61c2f4b53",
+      "exact_three_way_match": true
+    },
+    {
+      "category": "python_or_static_runtime",
+      "in_rev5_33_file_patch": false,
+      "source_path": "vestara/src/vestara/evidence/protection.py",
+      "installed_path": "/usr/share/vestara/python/vestara/evidence/protection.py",
+      "size_bytes": 6721,
+      "source_sha256": "a0f975b66f1c489e40ac6c15016b0e216a13edceba154652d273d9814e2c39a8",
+      "deb_sha256": "a0f975b66f1c489e40ac6c15016b0e216a13edceba154652d273d9814e2c39a8",
+      "booted_iso_sha256": "a0f975b66f1c489e40ac6c15016b0e216a13edceba154652d273d9814e2c39a8",
+      "exact_three_way_match": true
+    },
+    {
+      "category": "python_or_static_runtime",
+      "in_rev5_33_file_patch": false,
+      "source_path": "vestara/src/vestara/evidence/source_safety.py",
+      "installed_path": "/usr/share/vestara/python/vestara/evidence/source_safety.py",
+      "size_bytes": 114114,
+      "source_sha256": "f6aee0749745407356bff22500105592b600e9b1b8f0711dc8dcdfa0ca3528cc",
+      "deb_sha256": "f6aee0749745407356bff22500105592b600e9b1b8f0711dc8dcdfa0ca3528cc",
+      "booted_iso_sha256": "f6aee0749745407356bff22500105592b600e9b1b8f0711dc8dcdfa0ca3528cc",
+      "exact_three_way_match": true
+    },
+    {
+      "category": "python_or_static_runtime",
+      "in_rev5_33_file_patch": true,
+      "source_path": "vestara/src/vestara/evidence/verify.py",
+      "installed_path": "/usr/share/vestara/python/vestara/evidence/verify.py",
+      "size_bytes": 71240,
+      "source_sha256": "1c9cf2bde45efd20600d17031ebec49461517f52265023f5d3aad4787784c97e",
+      "deb_sha256": "1c9cf2bde45efd20600d17031ebec49461517f52265023f5d3aad4787784c97e",
+      "booted_iso_sha256": "1c9cf2bde45efd20600d17031ebec49461517f52265023f5d3aad4787784c97e",
+      "exact_three_way_match": true
+    },
+    {
+      "category": "python_or_static_runtime",
+      "in_rev5_33_file_patch": false,
+      "source_path": "vestara/src/vestara/orchestrator/__init__.py",
+      "installed_path": "/usr/share/vestara/python/vestara/orchestrator/__init__.py",
+      "size_bytes": 44,
+      "source_sha256": "39c5cd3f08c3c9b5ad73100bd08845b4a88c12b1cfe31ba0520a4c28f6e96063",
+      "deb_sha256": "39c5cd3f08c3c9b5ad73100bd08845b4a88c12b1cfe31ba0520a4c28f6e96063",
+      "booted_iso_sha256": "39c5cd3f08c3c9b5ad73100bd08845b4a88c12b1cfe31ba0520a4c28f6e96063",
+      "exact_three_way_match": true
+    },
+    {
+      "category": "python_or_static_runtime",
+      "in_rev5_33_file_patch": false,
+      "source_path": "vestara/src/vestara/orchestrator/collectors/__init__.py",
+      "installed_path": "/usr/share/vestara/python/vestara/orchestrator/collectors/__init__.py",
+      "size_bytes": 44,
+      "source_sha256": "39c5cd3f08c3c9b5ad73100bd08845b4a88c12b1cfe31ba0520a4c28f6e96063",
+      "deb_sha256": "39c5cd3f08c3c9b5ad73100bd08845b4a88c12b1cfe31ba0520a4c28f6e96063",
+      "booted_iso_sha256": "39c5cd3f08c3c9b5ad73100bd08845b4a88c12b1cfe31ba0520a4c28f6e96063",
+      "exact_three_way_match": true
+    },
+    {
+      "category": "python_or_static_runtime",
+      "in_rev5_33_file_patch": false,
+      "source_path": "vestara/src/vestara/orchestrator/collectors/live_ssh/__init__.py",
+      "installed_path": "/usr/share/vestara/python/vestara/orchestrator/collectors/live_ssh/__init__.py",
+      "size_bytes": 44,
+      "source_sha256": "39c5cd3f08c3c9b5ad73100bd08845b4a88c12b1cfe31ba0520a4c28f6e96063",
+      "deb_sha256": "39c5cd3f08c3c9b5ad73100bd08845b4a88c12b1cfe31ba0520a4c28f6e96063",
+      "booted_iso_sha256": "39c5cd3f08c3c9b5ad73100bd08845b4a88c12b1cfe31ba0520a4c28f6e96063",
+      "exact_three_way_match": true
+    },
+    {
+      "category": "python_or_static_runtime",
+      "in_rev5_33_file_patch": false,
+      "source_path": "vestara/src/vestara/orchestrator/collectors/live_ssh/collector.py",
+      "installed_path": "/usr/share/vestara/python/vestara/orchestrator/collectors/live_ssh/collector.py",
+      "size_bytes": 9509,
+      "source_sha256": "c4bdc6cf534fc00cf4a83b7d7bdbe7e8e83d0c06195846b1e2bf02a9442b7eb3",
+      "deb_sha256": "c4bdc6cf534fc00cf4a83b7d7bdbe7e8e83d0c06195846b1e2bf02a9442b7eb3",
+      "booted_iso_sha256": "c4bdc6cf534fc00cf4a83b7d7bdbe7e8e83d0c06195846b1e2bf02a9442b7eb3",
+      "exact_three_way_match": true
+    },
+    {
+      "category": "python_or_static_runtime",
+      "in_rev5_33_file_patch": false,
+      "source_path": "vestara/src/vestara/orchestrator/collectors/offline/__init__.py",
+      "installed_path": "/usr/share/vestara/python/vestara/orchestrator/collectors/offline/__init__.py",
+      "size_bytes": 44,
+      "source_sha256": "39c5cd3f08c3c9b5ad73100bd08845b4a88c12b1cfe31ba0520a4c28f6e96063",
+      "deb_sha256": "39c5cd3f08c3c9b5ad73100bd08845b4a88c12b1cfe31ba0520a4c28f6e96063",
+      "booted_iso_sha256": "39c5cd3f08c3c9b5ad73100bd08845b4a88c12b1cfe31ba0520a4c28f6e96063",
+      "exact_three_way_match": true
+    },
+    {
+      "category": "python_or_static_runtime",
+      "in_rev5_33_file_patch": false,
+      "source_path": "vestara/src/vestara/orchestrator/collectors/offline/collector.py",
+      "installed_path": "/usr/share/vestara/python/vestara/orchestrator/collectors/offline/collector.py",
+      "size_bytes": 10301,
+      "source_sha256": "a832d5552417e9ed9fb4e464f8a946261cc919de9ea91f2200bb10d846da8be7",
+      "deb_sha256": "a832d5552417e9ed9fb4e464f8a946261cc919de9ea91f2200bb10d846da8be7",
+      "booted_iso_sha256": "a832d5552417e9ed9fb4e464f8a946261cc919de9ea91f2200bb10d846da8be7",
+      "exact_three_way_match": true
+    },
+    {
+      "category": "python_or_static_runtime",
+      "in_rev5_33_file_patch": false,
+      "source_path": "vestara/src/vestara/orchestrator/playbook.py",
+      "installed_path": "/usr/share/vestara/python/vestara/orchestrator/playbook.py",
+      "size_bytes": 6067,
+      "source_sha256": "9d496b1997d54d6499163e0f49f3120f7fdee40ac19ba16c13753fe4a7d6741f",
+      "deb_sha256": "9d496b1997d54d6499163e0f49f3120f7fdee40ac19ba16c13753fe4a7d6741f",
+      "booted_iso_sha256": "9d496b1997d54d6499163e0f49f3120f7fdee40ac19ba16c13753fe4a7d6741f",
+      "exact_three_way_match": true
+    },
+    {
+      "category": "python_or_static_runtime",
+      "in_rev5_33_file_patch": false,
+      "source_path": "vestara/src/vestara/orchestrator/runner.py",
+      "installed_path": "/usr/share/vestara/python/vestara/orchestrator/runner.py",
+      "size_bytes": 6372,
+      "source_sha256": "013001f8ae37db33257fb1d346bce81b974e5e41659768f0cbc332caaf729930",
+      "deb_sha256": "013001f8ae37db33257fb1d346bce81b974e5e41659768f0cbc332caaf729930",
+      "booted_iso_sha256": "013001f8ae37db33257fb1d346bce81b974e5e41659768f0cbc332caaf729930",
+      "exact_three_way_match": true
+    },
+    {
+      "category": "python_or_static_runtime",
+      "in_rev5_33_file_patch": false,
+      "source_path": "vestara/src/vestara/reporting/__init__.py",
+      "installed_path": "/usr/share/vestara/python/vestara/reporting/__init__.py",
+      "size_bytes": 44,
+      "source_sha256": "39c5cd3f08c3c9b5ad73100bd08845b4a88c12b1cfe31ba0520a4c28f6e96063",
+      "deb_sha256": "39c5cd3f08c3c9b5ad73100bd08845b4a88c12b1cfe31ba0520a4c28f6e96063",
+      "booted_iso_sha256": "39c5cd3f08c3c9b5ad73100bd08845b4a88c12b1cfe31ba0520a4c28f6e96063",
+      "exact_three_way_match": true
+    },
+    {
+      "category": "python_or_static_runtime",
+      "in_rev5_33_file_patch": true,
+      "source_path": "vestara/src/vestara/reporting/report.py",
+      "installed_path": "/usr/share/vestara/python/vestara/reporting/report.py",
+      "size_bytes": 12790,
+      "source_sha256": "94852a74d7ebacfe867c6df1c6ceea99f44b8bdb047a126e6f01d8e57ad51411",
+      "deb_sha256": "94852a74d7ebacfe867c6df1c6ceea99f44b8bdb047a126e6f01d8e57ad51411",
+      "booted_iso_sha256": "94852a74d7ebacfe867c6df1c6ceea99f44b8bdb047a126e6f01d8e57ad51411",
+      "exact_three_way_match": true
+    },
+    {
+      "category": "desktop_or_documentation",
+      "in_rev5_33_file_patch": true,
+      "source_path": "packaging/debian/vestara-workstation.desktop",
+      "installed_path": "/usr/share/applications/vestara-workstation.desktop",
+      "size_bytes": 348,
+      "source_sha256": "2da375b30ec740f87349721b29563b8474fadc40e0c8b7fd70ba5b9b76ba8620",
+      "deb_sha256": "2da375b30ec740f87349721b29563b8474fadc40e0c8b7fd70ba5b9b76ba8620",
+      "booted_iso_sha256": "2da375b30ec740f87349721b29563b8474fadc40e0c8b7fd70ba5b9b76ba8620",
+      "exact_three_way_match": true
+    },
+    {
+      "category": "desktop_or_documentation",
+      "in_rev5_33_file_patch": true,
+      "source_path": "docs/limitations.md",
+      "installed_path": "/usr/share/doc/vestara-tools/limitations.md",
+      "size_bytes": 10681,
+      "source_sha256": "e810e9621868d781f36ec59c3e80502f594eec438df921bb6ef7b44505427b1c",
+      "deb_sha256": "e810e9621868d781f36ec59c3e80502f594eec438df921bb6ef7b44505427b1c",
+      "booted_iso_sha256": "e810e9621868d781f36ec59c3e80502f594eec438df921bb6ef7b44505427b1c",
+      "exact_three_way_match": true
+    },
+    {
+      "category": "desktop_or_documentation",
+      "in_rev5_33_file_patch": true,
+      "source_path": "docs/e01-operations-guide.md",
+      "installed_path": "/usr/share/doc/vestara-tools/e01-operations-guide.md",
+      "size_bytes": 12375,
+      "source_sha256": "aa937e3cf167bb46132bfcd0f84c4eea0920518d0ada5bb8913500ad4ced1518",
+      "deb_sha256": "aa937e3cf167bb46132bfcd0f84c4eea0920518d0ada5bb8913500ad4ced1518",
+      "booted_iso_sha256": "aa937e3cf167bb46132bfcd0f84c4eea0920518d0ada5bb8913500ad4ced1518",
+      "exact_three_way_match": true
+    }
+  ],
+  "native_elf_binaries_three_way": [
+    {
+      "name": "libvestara_ewf_shim.so",
+      "installed_path": "/usr/lib/vestara/libvestara_ewf_shim.so",
+      "size_bytes": 30560,
+      "expected_mode": "0o555",
+      "deb_sha256": "ffbcd399d2eee5735f461c8e9c37de71133496356fca17626d97efc7c21c8328",
+      "deb_manifest_sha256": "ffbcd399d2eee5735f461c8e9c37de71133496356fca17626d97efc7c21c8328",
+      "booted_iso_sha256": "ffbcd399d2eee5735f461c8e9c37de71133496356fca17626d97efc7c21c8328",
+      "booted_iso_manifest_sha256": "ffbcd399d2eee5735f461c8e9c37de71133496356fca17626d97efc7c21c8328",
+      "exact_match": true
+    },
+    {
+      "name": "vestara_ewf_sandbox_launcher",
+      "installed_path": "/usr/lib/vestara/vestara_ewf_sandbox_launcher",
+      "size_bytes": 30872,
+      "expected_mode": "0o555",
+      "deb_sha256": "2cb68302080bba0bad468b8e9bf20ad3d08d69a40d5778cf43a55e95d4f1ba6f",
+      "deb_manifest_sha256": "2cb68302080bba0bad468b8e9bf20ad3d08d69a40d5778cf43a55e95d4f1ba6f",
+      "booted_iso_sha256": "2cb68302080bba0bad468b8e9bf20ad3d08d69a40d5778cf43a55e95d4f1ba6f",
+      "booted_iso_manifest_sha256": "2cb68302080bba0bad468b8e9bf20ad3d08d69a40d5778cf43a55e95d4f1ba6f",
+      "exact_match": true
+    }
+  ],
+  "rev5_33_file_patch_manifest": [
+    {
+      "path": "README.md",
+      "size_bytes": 10843,
+      "source_lf_sha256": "b423eaf71864542eef8cecf7bbb168c2aa8ee69a4b83b5554ca94cb08dedb6ac"
+    },
+    {
+      "path": "docs/e01-operations-guide.md",
+      "size_bytes": 12375,
+      "source_lf_sha256": "aa937e3cf167bb46132bfcd0f84c4eea0920518d0ada5bb8913500ad4ced1518"
+    },
+    {
+      "path": "docs/kernel-evidence-protection.md",
+      "size_bytes": 12098,
+      "source_lf_sha256": "861d2f7984becd7f25546c353d4e7af0bffb1bebc26e4e08ec123149ad26706b"
+    },
+    {
+      "path": "docs/limitations.md",
+      "size_bytes": 10681,
+      "source_lf_sha256": "e810e9621868d781f36ec59c3e80502f594eec438df921bb6ef7b44505427b1c"
+    },
+    {
+      "path": "live-build/README.md",
+      "size_bytes": 3743,
+      "source_lf_sha256": "4bc50fc63e44fe9870e90506d85d92169aa29f62670caa2e75c8be14bdfa2325"
+    },
+    {
+      "path": "live-build/config/hooks/live/0050-vestara-forensic-policy.hook.chroot",
+      "size_bytes": 2421,
+      "source_lf_sha256": "370f2c0108327fdc57350c365bd12204f0cbac9115c8adef7ae1c8dfd68c19aa"
+    },
+    {
+      "path": "live-build/config/includes.chroot/etc/motd",
+      "size_bytes": 1573,
+      "source_lf_sha256": "987d886deab7db5f2d31567ac1cb2b594bab3ff5f18c3bb984e7f84968c973f3"
+    },
+    {
+      "path": "live-build/config/includes.chroot/etc/udev/rules.d/99-vestara-evidence-guard.rules",
+      "size_bytes": 666,
+      "source_lf_sha256": "ff08e6dde5ce9b233568dac446b822500022f1373997c12a8091c2d5bb0b906b"
+    },
+    {
+      "path": "live-build/config/package-lists/vestara-base.list.chroot",
+      "size_bytes": 368,
+      "source_lf_sha256": "105e0575f5b7afc1d88a4b68df9a71ca0ef587e257c0e606ec23af57abfe0fe4"
+    },
+    {
+      "path": "packaging/debian/rules",
+      "size_bytes": 11319,
+      "source_lf_sha256": "f081d699d8fa6bfa58b752a2fb386696fa87b5c0cc8fc2237d61cc3780b73a4e"
+    },
+    {
+      "path": "packaging/debian/vestara-workstation.desktop",
+      "size_bytes": 348,
+      "source_lf_sha256": "2da375b30ec740f87349721b29563b8474fadc40e0c8b7fd70ba5b9b76ba8620"
+    },
+    {
+      "path": "vestara/src/vestara/case/db.py",
+      "size_bytes": 33055,
+      "source_lf_sha256": "64b8393564ba924bacafab83db321e9cb65ecdec4f91d57d9077734c03c796c8"
+    },
+    {
+      "path": "vestara/src/vestara/cli/main.py",
+      "size_bytes": 39255,
+      "source_lf_sha256": "30501463012deb747d490d23d582ff9be8ab24462ff756338c99c10e3333e485"
+    },
+    {
+      "path": "vestara/src/vestara/common/ed25519.py",
+      "size_bytes": 26767,
+      "source_lf_sha256": "44de826268af87028dcb17fe562579aa0ba74e69f40275a1ca81f8ded1d71ac9"
+    },
+    {
+      "path": "vestara/src/vestara/correlation/engine.py",
+      "size_bytes": 31410,
+      "source_lf_sha256": "0fa06cd0ae8dce3c3d1d4c614671f876eed8b19a6890f6cb8e580a12e936afd1"
+    },
+    {
+      "path": "vestara/src/vestara/dashboard/jobs.py",
+      "size_bytes": 4840,
+      "source_lf_sha256": "377d4852e9e429a5f53d7b4368df7728ec239ac2285f146fa9f7ef48bfeee7ae"
+    },
+    {
+      "path": "vestara/src/vestara/dashboard/server.py",
+      "size_bytes": 69691,
+      "source_lf_sha256": "b8b13e2bc0cf389e37ef4fe93cbd457bff8ad34c3049e74231b623b2b9c0ddc2"
+    },
+    {
+      "path": "vestara/src/vestara/dashboard/static/index.html",
+      "size_bytes": 33986,
+      "source_lf_sha256": "98f61bb90074717d3502577beb3c8b66671d73f79d793b263c18ed32f50e9079"
+    },
+    {
+      "path": "vestara/src/vestara/dashboard/static/workstation.css",
+      "size_bytes": 15403,
+      "source_lf_sha256": "cc5201c0ed3ac70949bbc1b53c57b81a4b77d9c1ecb370a909a268ae914e3f1c"
+    },
+    {
+      "path": "vestara/src/vestara/dashboard/static/workstation.js",
+      "size_bytes": 52228,
+      "source_lf_sha256": "28d433511908b2a39170f511609c4fc4eedc8c850ef90afd880516b4fbcd1540"
+    },
+    {
+      "path": "vestara/src/vestara/diagnostics/doctor.py",
+      "size_bytes": 23713,
+      "source_lf_sha256": "9ea7e4d21acccdb07ad14bcaaa94c14841a57f004dae0ca17e22843ed44f009e"
+    },
+    {
+      "path": "vestara/src/vestara/evidence/_native/_ewf_sandbox_launcher.c",
+      "size_bytes": 48931,
+      "source_lf_sha256": "e1c990bd1da0cd55ebbf7ea36a8a492b657c31bf426417cd1c761c1505efe3ab"
+    },
+    {
+      "path": "vestara/src/vestara/evidence/e01_verify.py",
+      "size_bytes": 83704,
+      "source_lf_sha256": "eda689e1900d06e75e723204665774fc39d3f7f31ec7c3b525757485d7bfc2c3"
+    },
+    {
+      "path": "vestara/src/vestara/evidence/verify.py",
+      "size_bytes": 71240,
+      "source_lf_sha256": "1c9cf2bde45efd20600d17031ebec49461517f52265023f5d3aad4787784c97e"
+    },
+    {
+      "path": "vestara/src/vestara/reporting/report.py",
+      "size_bytes": 12790,
+      "source_lf_sha256": "94852a74d7ebacfe867c6df1c6ceea99f44b8bdb047a126e6f01d8e57ad51411"
+    },
+    {
+      "path": "vestara/tests/unit/test_commit_recovery.py",
+      "size_bytes": 68288,
+      "source_lf_sha256": "9bf32bf97ce13f70a546b7d51a2ccee20ee6aa3da09ac5adbe06b364e17dccd4"
+    },
+    {
+      "path": "vestara/tests/unit/test_e01_acquisition_orchestration.py",
+      "size_bytes": 218482,
+      "source_lf_sha256": "2f1fe06c983c79b09296384f1331155d75e75c90f7aac9cb7e1143ea8ea10707"
+    },
+    {
+      "path": "vestara/tests/unit/test_evidence_engine.py",
+      "size_bytes": 40516,
+      "source_lf_sha256": "66834b1491a6d4e8476b2bcc491ab0f20a1d1f1dd571000bad8233b3f58914e0"
+    },
+    {
+      "path": "vestara/tests/unit/test_orchestrator_correlation_reporting.py",
+      "size_bytes": 9691,
+      "source_lf_sha256": "06f72d9bdaf029f01f3e3430b6a8cf649c81e4628bb9d1b3d2fc12d2a9e82771"
+    },
+    {
+      "path": "vestara/tests/unit/test_remediation_f3_f5_f6_f7_f8_f9.py",
+      "size_bytes": 49236,
+      "source_lf_sha256": "651526ca52247e4f8ae62376386cf8533f0fe9c9c8d9a4ea28cc9a356e7a6b36"
+    },
+    {
+      "path": "vestara/tests/unit/test_schema_v3_migration.py",
+      "size_bytes": 97650,
+      "source_lf_sha256": "08a3cff91dc2f54530a901360ec6515b33cd78b6d9b6d09ba96622220334c0e9"
+    },
+    {
+      "path": "vestara/tests/unit/test_v011_security_regressions.py",
+      "size_bytes": 80957,
+      "source_lf_sha256": "95cba718525f31893211211e7cbf99adfce628b38bc59f9010d06048270f3f8c"
+    },
+    {
+      "path": "vestara/tests/unit/test_workstation_gui.py",
+      "size_bytes": 45380,
+      "source_lf_sha256": "1edeb3ca8da33bc92d9ff647f009af3b12b7fff866ed5e27c3fefa378fb257bf"
+    }
+  ],
+  "booted_iso_postinst_pyc_inventory": {
+    "__pycache__/__init__.cpython-313.pyc": "29073232315a16e51b5adb6f09b9edaaf36733daad64ad6a8a0c0002ba00e151",
+    "case/__pycache__/__init__.cpython-313.pyc": "7c75c116c7b8f0c853c39e5c4f599b8ad93cd0d2099c6c023779b441d7a44d95",
+    "case/__pycache__/db.cpython-313.pyc": "fa1cce52eafd8b08eee86fc1dce766ff69d078d60a61c5e3baff7b7edc8e9561",
+    "case/__pycache__/migration.cpython-313.pyc": "66668d53f4d7af9b5eee20cfdf7eadde470b5b4499fdae342b5fd5df1d5024b1",
+    "cli/__pycache__/__init__.cpython-313.pyc": "d3262a4415fa66dff2ce5133af00b19438d6d0bdae8b6a0522dac5f251d5be29",
+    "cli/__pycache__/main.cpython-313.pyc": "d260c3ff65db7eac1716a234298bec6fb5e31a6a9701bbc2ef6377d7515095f1",
+    "common/__pycache__/__init__.cpython-313.pyc": "5b5a09d23e3643835e44f2f718655dc3423b3e4be0785b712e6dbc280909b118",
+    "common/__pycache__/ed25519.cpython-313.pyc": "1221f6f5f5c5fc296fda2270b6e33982cd7526be604a84d3e8b3eb2aa25e7284",
+    "common/__pycache__/hashing.cpython-313.pyc": "d72b44a3164a60a1655264036a79bdf875d1c8b51a322764a8e6c309cf04dcbd",
+    "common/__pycache__/time.cpython-313.pyc": "73d9d9f4ab8c3a1ee482a170b81adbb9b38226e776d5175778e8761fdc7c0fb0",
+    "correlation/__pycache__/__init__.cpython-313.pyc": "12eff8905b72e47e41dd9c609e96c3dc5af24fcd35e62f12ebd637106ac4f405",
+    "correlation/__pycache__/engine.cpython-313.pyc": "83c15c4dfd34ad52e309038fbee4da0ef1bf54f3a27ff19b6b90cfbf9e0115b6",
+    "dashboard/__pycache__/__init__.cpython-313.pyc": "4dd2315158855fef391ecc020e36be06945250a0191ca1203bfb8607cbf8e724",
+    "dashboard/__pycache__/jobs.cpython-313.pyc": "5251f0a843687ad95e9be464848b06aa886e8fed1a506ea24a113812432c0e47",
+    "dashboard/__pycache__/server.cpython-313.pyc": "3937f336a591cc9667ce37a71ef60307d271d2b424b6e558f989877f202250b3",
+    "diagnostics/__pycache__/__init__.cpython-313.pyc": "af2f90f14414e4177684afdd44e70e2d35cbb3e42e8a9f2b09c976f247d09967",
+    "diagnostics/__pycache__/doctor.cpython-313.pyc": "05c6208735150a4c2df4b00081af524c696d07213b54c2d0c457ddd4f7fa7546",
+    "evidence/__pycache__/__init__.cpython-313.pyc": "9582b78658d60bc762d64e296433428c76c740fe12798ea6c42399e8e2452ecf",
+    "evidence/__pycache__/capacity.cpython-313.pyc": "852976cfd7db1cb429054ee2db0ad2afb44d9547c765756d6e1454cdbcba57f1",
+    "evidence/__pycache__/commit_recovery.cpython-313.pyc": "cbad2c99df274fa085cbc2ad84e5f283c46be50a4ab766976dec02b6c4ec125e",
+    "evidence/__pycache__/custody.cpython-313.pyc": "a504da50267c41c9097af45f3fc393ca318cb744e0233ab8f777301b07888b67",
+    "evidence/__pycache__/devices.cpython-313.pyc": "c47bf6fce79d5565f40d33cbb7bb80ca92d041033baadb38577724d8def54d74",
+    "evidence/__pycache__/durability.cpython-313.pyc": "184e9bb95db11c8ec0154f6c32f71292ffe04678e67f2abac18deb97b2da6365",
+    "evidence/__pycache__/e01_acquire.cpython-313.pyc": "7157c74c7ea001dbe0d2a89fd56d5571541421ef02b185a0329dbb0f8dd4d656",
+    "evidence/__pycache__/e01_verify.cpython-313.pyc": "ac266df7ee500a7588c332d0b1394385ba5026a04da1e25c68bb4ba4f7a83e31",
+    "evidence/__pycache__/ewf_hashing.cpython-313.pyc": "37e3ec4905d800ae37edd72bb9e27f86dc865c259f94fb62a43844856594df85",
+    "evidence/__pycache__/ewf_seccomp.cpython-313.pyc": "1da551f47199f3191e9ff9bff69bf587ec6a195e32ba5e6408c0144879d6055f",
+    "evidence/__pycache__/ewf_shim.cpython-313.pyc": "2c7810359f558d4d8ffac2738711b353c0952754f89eaa77075f0623f8ccbf3a",
+    "evidence/__pycache__/ewf_verify_snapshot.cpython-313.pyc": "9fa124f4859b3e42f9912ec68e0f0cbdd0f607faf8b34da8847733652cc610e5",
+    "evidence/__pycache__/ewf_verify_worker.cpython-313.pyc": "15ffb49443a088284a383eb47d95ec910287832bd42723f61f8304584a5133d4",
+    "evidence/__pycache__/manifest.cpython-313.pyc": "244d582a8a043d273f9fb7e5c03187f55935b83616b754c89927958f4250425e",
+    "evidence/__pycache__/protection.cpython-313.pyc": "e9b56871bfb1ae472b36253d285122023eb11ffa38440e1a6aff584ea6f95ed1",
+    "evidence/__pycache__/source_safety.cpython-313.pyc": "e9c460d9bb5b859349fb46fc34d32c6cb1df7c5e5b657305bb760d2f52d15f85",
+    "evidence/__pycache__/verify.cpython-313.pyc": "e963f1cc0147bae8b4ca0cf96ffca232c3273cd17122371db4330fcd69ede6a5",
+    "orchestrator/__pycache__/__init__.cpython-313.pyc": "e5b5ee3beaeeadb1dd16f8b77dfe833bfc981b4dea9de9e69353db75d85b08b1",
+    "orchestrator/__pycache__/playbook.cpython-313.pyc": "80955b7dc91cb182fbb4baf71fc54d2790b44b7d2385c4862030a87f65664729",
+    "orchestrator/__pycache__/runner.cpython-313.pyc": "9913078c34b00b3886532eb47abd6601f92bf882e8ab31fb05bcfa51c4366299",
+    "orchestrator/collectors/__pycache__/__init__.cpython-313.pyc": "f52f31d64196c144c08a561c26f628573e48e1d8bbb2f9c048ed927d2a301683",
+    "orchestrator/collectors/live_ssh/__pycache__/__init__.cpython-313.pyc": "5ad420e9e01f181d13c9a5d76ac6bff7a1baff80c254169aeee8d517345e9aba",
+    "orchestrator/collectors/live_ssh/__pycache__/collector.cpython-313.pyc": "b177fd13d83f1fbedd845f15114193c3fe0e6224c488e9bfad8b9a9e8a559ee4",
+    "orchestrator/collectors/offline/__pycache__/__init__.cpython-313.pyc": "6e0bb03b4b33af9ee029f6c113e1f8cbebf22dd13463f2b81353ce588158d996",
+    "orchestrator/collectors/offline/__pycache__/collector.cpython-313.pyc": "4215b3df28d6e18b9a2291f2a741f7acd37a387054b8a78fb399687f3ac32dd8",
+    "reporting/__pycache__/__init__.cpython-313.pyc": "1cf0c618fba4096997ed125ce33738d29bce84027ae93da87f19a3de7a9a00ee",
+    "reporting/__pycache__/report.cpython-313.pyc": "ad1cf9e26d851b6fc0f9fa88a4ebaf58deb1b77cce288ee96995aec1225ceb5b"
+  }
+}

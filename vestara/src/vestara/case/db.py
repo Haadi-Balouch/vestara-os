@@ -5,6 +5,7 @@ from __future__ import annotations
 
 from contextlib import contextmanager
 from dataclasses import dataclass
+import os
 from pathlib import Path
 import sqlite3
 from typing import Any, Iterator
@@ -155,11 +156,160 @@ CREATE TABLE IF NOT EXISTS correlation_findings (
 )
 
 
+def _find_sqlite_sidecars(db_path: Path) -> list[str]:
+    """Return any existing SQLite `-wal`, `-shm`, or `-journal` sidecar filenames for `db_path`."""
+    candidates: list[Path] = [db_path]
+    try:
+        resolved = db_path.resolve(strict=True)
+        if resolved != db_path:
+            candidates.append(resolved)
+    except OSError:
+        pass
+
+    found: list[str] = []
+    seen: set[str] = set()
+    for base in candidates:
+        base_str = str(base)
+        for suffix in ("-wal", "-shm", "-journal"):
+            sidecar_str = base_str + suffix
+            if sidecar_str in seen:
+                continue
+            try:
+                os.lstat(sidecar_str)
+            except FileNotFoundError:
+                continue
+            seen.add(sidecar_str)
+            found.append(Path(sidecar_str).name)
+    return found
+
+
+def open_readonly_sqlite_checked(
+    db_path: Path,
+    *,
+    busy_timeout_ms: int = 5000,
+    allow_immutable_fallback: bool = True,
+) -> sqlite3.Connection:
+    """Open a SQLite database strictly read-only without silently ignoring WAL or journal state.
+
+    First opens using `?mode=ro` with `PRAGMA query_only = ON` so SQLite honors locking
+    and reads all committed WAL frames faithfully.
+
+    An `immutable=1` fallback is permitted ONLY when ALL of the following hold:
+    - `allow_immutable_fallback` is True;
+    - the `?mode=ro` failure is NOT a lock/busy/corruption error;
+    - NO `-wal`, `-shm`, or `-journal` sidecar files exist (verified via `lstat` before
+      and after opening `immutable=1`);
+    - EITHER the containing filesystem is mounted read-only (`ST_RDONLY`), OR BOTH
+      the database file AND its containing directory are non-writable (verified by both
+      `os.access(..., os.W_OK)` and POSIX write-permission bits `(mode & 0o222) == 0`).
+
+    Otherwise fails closed by raising `sqlite3.OperationalError`.
+    """
+    if not db_path.is_file():
+        raise FileNotFoundError(f"Case database not found at {db_path}")
+    resolved_db = db_path.resolve(strict=True)
+    base_uri = resolved_db.as_uri()
+    conn: sqlite3.Connection | None = None
+    try:
+        conn = sqlite3.connect(base_uri + "?mode=ro", uri=True, isolation_level=None)
+        conn.row_factory = sqlite3.Row
+        conn.execute(f"PRAGMA busy_timeout = {int(busy_timeout_ms)};")
+        conn.execute("PRAGMA query_only = ON;")
+        conn.execute("SELECT 1 FROM sqlite_master LIMIT 1;").fetchone()
+        return conn
+    except sqlite3.OperationalError as ro_exc:
+        if conn is not None:
+            try:
+                conn.close()
+            except Exception:
+                pass
+            conn = None
+
+        if not allow_immutable_fallback:
+            raise
+
+        err_lower = str(ro_exc).lower()
+        if any(
+            tok in err_lower
+            for tok in ("locked", "busy", "malformed", "corrupt", "not a database")
+        ):
+            raise
+
+        sidecars_before = _find_sqlite_sidecars(db_path)
+        if sidecars_before:
+            raise sqlite3.OperationalError(
+                f"Refusing immutable=1 read-only fallback for {db_path}: SQLite sidecar file(s) "
+                f"present ({', '.join(sorted(sidecars_before))}); a consistent read-only snapshot "
+                f"cannot be guaranteed without WAL/journal access (original error: {ro_exc})"
+            ) from ro_exc
+
+        is_ro_env = False
+        try:
+            parent_dir = resolved_db.parent
+            parent_st = parent_dir.stat()
+            db_st = resolved_db.stat()
+            if os.name == "posix":
+                ro_fs = False
+                if hasattr(os, "statvfs") and hasattr(os, "ST_RDONLY"):
+                    try:
+                        ro_fs = bool(os.statvfs(parent_dir).f_flag & os.ST_RDONLY)
+                    except OSError:
+                        ro_fs = False
+                if ro_fs:
+                    is_ro_env = True
+                else:
+                    parent_no_write = (
+                        (not os.access(parent_dir, os.W_OK))
+                        and ((parent_st.st_mode & 0o222) == 0)
+                    )
+                    db_no_write = (
+                        (not os.access(resolved_db, os.W_OK))
+                        and ((db_st.st_mode & 0o222) == 0)
+                    )
+                    is_ro_env = parent_no_write and db_no_write
+            else:
+                is_ro_env = (
+                    (not os.access(parent_dir, os.W_OK))
+                    and (not os.access(resolved_db, os.W_OK))
+                )
+        except OSError:
+            is_ro_env = False
+
+        if not is_ro_env:
+            raise sqlite3.OperationalError(
+                f"Read-only SQLite open failed and immutable=1 eligibility not met for {db_path} "
+                f"(both database file and containing directory must be non-writable, or filesystem "
+                f"must be mounted read-only; original error: {ro_exc})"
+            ) from ro_exc
+
+        conn2 = sqlite3.connect(
+            base_uri + "?mode=ro&immutable=1", uri=True, isolation_level=None
+        )
+        conn2.row_factory = sqlite3.Row
+        try:
+            conn2.execute("PRAGMA query_only = ON;")
+            conn2.execute("SELECT 1 FROM sqlite_master LIMIT 1;").fetchone()
+            sidecars_after = _find_sqlite_sidecars(db_path)
+            if sidecars_after:
+                raise sqlite3.OperationalError(
+                    f"Refusing immutable=1 read-only snapshot for {db_path}: SQLite sidecar "
+                    f"file(s) appeared concurrently ({', '.join(sorted(sidecars_after))})"
+                )
+            return conn2
+        except Exception:
+            conn2.close()
+            raise
+    except Exception:
+        if conn is not None:
+            conn.close()
+        raise
+
+
 def _db_needs_v3_migration(db_path: Path) -> bool:
     """Return True if an existing case database has `evidence_items` but lacks Schema v3."""
     if not db_path.is_file():
         return False
-    conn = sqlite3.connect(str(db_path))
+    conn = open_readonly_sqlite_checked(db_path, allow_immutable_fallback=False)
     try:
         ev_tbl = conn.execute(
             "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'evidence_items'"
@@ -392,6 +542,22 @@ class CaseWorkspace:
         finally:
             conn.close()
 
+    @contextmanager
+    def connect_readonly(
+        self,
+        *,
+        allow_immutable_fallback: bool = True,
+    ) -> Iterator[sqlite3.Connection]:
+        """Open the case SQLite database strictly read-only without ignoring WAL/journal state."""
+        conn = open_readonly_sqlite_checked(
+            self.db_path,
+            allow_immutable_fallback=allow_immutable_fallback,
+        )
+        try:
+            yield conn
+        finally:
+            conn.close()
+
     def migrate_to_v3(
         self,
         *,
@@ -414,11 +580,8 @@ class CaseWorkspace:
         )
 
     def get_schema_version(self) -> int:
-        """Return the highest applied schema version without triggering migration."""
-        if not self.db_path.is_file():
-            raise FileNotFoundError(f"Case database not found at {self.db_path}")
-        conn = sqlite3.connect(self.db_path)
-        try:
+        """Return the highest applied schema version without triggering migration or writing to disk."""
+        with self.connect_readonly() as conn:
             mig_tbl = conn.execute(
                 "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'schema_migrations'"
             ).fetchone()
@@ -428,8 +591,6 @@ class CaseWorkspace:
             if row is None or row[0] is None:
                 return 1
             return int(row[0])
-        finally:
-            conn.close()
 
     @classmethod
     def initialize(
@@ -501,10 +662,16 @@ class CaseWorkspace:
 
         return ws, kp
 
-    def load_metadata(self) -> CaseMetadata:
-        if not self.db_path.exists():
-            raise FileNotFoundError(f"Case database not found at {self.db_path}")
-        with self.connect() as conn:
+    def _read_connection(self, *, read_only: bool = False):
+        """Return a read-only connection whenever possible, preserving writable v1/v2 auto-migration."""
+        if read_only or not self.db_path.is_file():
+            return self.connect_readonly()
+        if not os.access(self.db_path, os.W_OK) or not _db_needs_v3_migration(self.db_path):
+            return self.connect_readonly()
+        return self.connect(auto_migrate=True)
+
+    def load_metadata(self, *, read_only: bool = False) -> CaseMetadata:
+        with self._read_connection(read_only=read_only) as conn:
             row = conn.execute("SELECT * FROM case_metadata LIMIT 1").fetchone()
             if row is None:
                 raise ValueError(f"case_metadata table is empty in {self.db_path}")
@@ -533,15 +700,15 @@ class CaseWorkspace:
             )
         return SigningKeyPair.load_private_key_file(isolated_priv)
 
-    def list_evidence(self) -> list[EvidenceRecord]:
-        with self.connect() as conn:
+    def list_evidence(self, *, read_only: bool = False) -> list[EvidenceRecord]:
+        with self._read_connection(read_only=read_only) as conn:
             rows = conn.execute(
                 "SELECT * FROM evidence_items ORDER BY acquired_at ASC, evidence_id ASC"
             ).fetchall()
             return [self._row_to_evidence(r) for r in rows]
 
-    def get_evidence(self, evidence_id: str) -> EvidenceRecord:
-        with self.connect() as conn:
+    def get_evidence(self, evidence_id: str, *, read_only: bool = False) -> EvidenceRecord:
+        with self._read_connection(read_only=read_only) as conn:
             row = conn.execute(
                 "SELECT * FROM evidence_items WHERE evidence_id = ?",
                 (evidence_id,),
@@ -553,8 +720,15 @@ class CaseWorkspace:
     def list_evidence_segments(
         self,
         evidence_id: str | None = None,
+        *,
+        read_only: bool = False,
     ) -> list[EvidenceSegmentRecord]:
-        with self.connect() as conn:
+        with self._read_connection(read_only=read_only) as conn:
+            tbl = conn.execute(
+                "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'evidence_segments'"
+            ).fetchone()
+            if tbl is None:
+                return []
             if evidence_id is not None:
                 rows = conn.execute(
                     "SELECT * FROM evidence_segments WHERE evidence_id = ? "

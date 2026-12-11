@@ -14,6 +14,7 @@
 set -e
 
 systemctl mask swap.target || true
+systemctl mask ssh.service ssh.socket || true
 mkdir -p /cases
 chmod 0755 /cases
 

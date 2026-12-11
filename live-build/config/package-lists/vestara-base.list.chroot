@@ -9,7 +9,6 @@ user-setup
 systemd-sysv
 sudo
 openssh-client
-openssh-server
 iproute2
 iputils-ping
 net-tools

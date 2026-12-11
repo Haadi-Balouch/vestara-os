@@ -7,13 +7,18 @@
     persistent investigator filesystem at `/cases` and set `VESTARA_KEY_STORE`.
     `vestara evidence acquire --format e01` refuses volatile destinations by
     default.
-  * Quick start (run as root / `sudo` for kernel protection & Mode 1 verify):
-      sudo vestara doctor
-      sudo vestara evidence protect /dev/<disk>
-      sudo vestara case init --case-id CASE-001 --examiner "<name>" /cases/CASE-001
-      sudo vestara evidence acquire /cases/CASE-001 /dev/<disk> \
+  * Quick start (mount persistent /cases & key store, then run with `sudo -E`):
+      export VESTARA_KEY_STORE=/cases/.vestara-keys
+      sudo -E vestara doctor
+      sudo -E vestara evidence protect /dev/<disk>
+      sudo -E vestara case init --case-id CASE-001 --examiner "<name>" /cases/CASE-001
+      sudo -E vestara trust add /cases/CASE-001/keys/*.ed25519.pub --label "CASE-001"
+      sudo -E vestara evidence acquire /cases/CASE-001 /dev/<disk> \
           --evidence-id EV-001 --label "<desc>" --format e01
-      sudo vestara evidence verify /cases/CASE-001 EV-001
+      sudo -E vestara evidence verify /cases/CASE-001 EV-001
+      vestara workstation --cases-root /cases --port 8484
+  * Security posture: no listening network daemons (`openssh-server` excluded).
+    Default live console user: `investigator` (password `live`, sudo enabled).
   * Notice: VESTARA's Evidence Device Protection is a software control inside
     the running kernel, NOT a certified hardware write blocker.
 ===============================================================================

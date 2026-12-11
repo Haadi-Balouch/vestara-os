@@ -16,7 +16,9 @@ import stat
 import subprocess
 import sys
 import tempfile
+from types import SimpleNamespace
 import unittest
+from unittest import mock
 
 from vestara.evidence._native import build_sandbox_launcher as bsl
 from vestara.evidence._native import build_shim
@@ -24,6 +26,7 @@ from vestara.evidence import ewf_seccomp as sec
 from vestara.evidence import ewf_shim
 from vestara.evidence import ewf_verify_snapshot as snap
 from vestara.evidence import ewf_verify_worker as worker
+from vestara.evidence.durability import UnsafeEvidencePathError
 
 
 # ---------------------------------------------------------------------------
@@ -1781,7 +1784,7 @@ class TestNativeLinuxSandbox(unittest.TestCase):
             swapped_c.append(seg_name)
 
         try:
-            with self.assertRaises(snap.SnapshotIntegrityError):
+            with self.assertRaises(snap.SnapshotIntegrityError) as ctx_c:
                 snap.verify_e01_snapshot_isolated(
                     evidence_id="ev-bind-race-unlink",
                     evidence_dir=d,
@@ -1794,10 +1797,699 @@ class TestNativeLinuxSandbox(unittest.TestCase):
                     _after_orig_open_hook=_unlink_after_open,
                     **self._mode_kwargs(),
                 )
+            self.assertEqual(
+                ctx_c.exception.reason_code,
+                snap.SNAPSHOT_REASON_CONCURRENT_OPEN_LSTAT_MUTATION,
+            )
             self.assertEqual(swapped_c, [target_seg])
             self.assertEqual([p for p in self._tmp_root.iterdir() if p.name.startswith(".verify.")], [])
         finally:
             (d / target_seg).write_bytes(orig_bytes)
+
+    def test_14_f1_native_stage5a_snapshot_failures_and_stage3_separation(self) -> None:
+        """Native Linux proof: Stage 5a private-snapshot failures are operational; Stage 3 source failures are typed integrity."""
+        d = self._tmp_root / "ev_f1_native"
+        manifest, ref = self._create_e01_image(d, total_mb=1, max_segment_bytes=1024 * 1024)
+        seg_name = manifest[0].segment_filename
+
+        # 1. Stage 5a private-snapshot digest mismatch -> SnapshotArtifactIntegrityError (NOT SnapshotIntegrityError)
+        real_parse = snap.parse_worker_response_payload
+
+        def _mutate_private_snap_before_stage5a(raw_bytes: bytes, **kw):
+            parsed = real_parse(raw_bytes, **kw)
+            for vdir in self._tmp_root.glob(".verify.ev-f1-5a-digest.*"):
+                sdir = vdir / "snap"
+                sfile = sdir / seg_name
+                os.chmod(sdir, 0o700)
+                os.chmod(sfile, 0o600)
+                data = bytearray(sfile.read_bytes())
+                data[-1] ^= 0xFF
+                sfile.write_bytes(bytes(data))
+                os.chmod(sfile, 0o444)
+                os.chmod(sdir, 0o555)
+            return parsed
+
+        with mock.patch.object(
+            snap, "parse_worker_response_payload", side_effect=_mutate_private_snap_before_stage5a
+        ):
+            with self.assertRaises(snap.SnapshotArtifactIntegrityError) as ctx_5a_dig:
+                snap.verify_e01_snapshot_isolated(
+                    evidence_id="ev-f1-5a-digest",
+                    evidence_dir=d,
+                    segments=manifest,
+                    launcher_path=self._launcher_res.output_path,
+                    shim_path=self._shim_res.output_path,
+                    expected_launcher_sha256=self._launcher_res.sha256,
+                    expected_shim_sha256=self._shim_res.sha256,
+                    expected_acquired_sha256=ref["sha256"],
+                    scratch_parent_dir=self._tmp_root,
+                    **self._mode_kwargs(),
+                )
+        self.assertNotIsInstance(ctx_5a_dig.exception, snap.SnapshotIntegrityError)
+        self.assertEqual(ctx_5a_dig.exception.reason_code, "SNAPSHOT_POST_PARSE_REHASH_MISMATCH")
+
+        # 2. Stage 5a private-snapshot disappearance -> SnapshotIsolationError (NOT SnapshotIntegrityError)
+        def _unlink_private_snap_before_stage5a(raw_bytes: bytes, **kw):
+            parsed = real_parse(raw_bytes, **kw)
+            for vdir in self._tmp_root.glob(".verify.ev-f1-5a-gone.*"):
+                sdir = vdir / "snap"
+                os.chmod(sdir, 0o700)
+                (sdir / seg_name).unlink()
+                os.chmod(sdir, 0o555)
+            return parsed
+
+        with mock.patch.object(
+            snap, "parse_worker_response_payload", side_effect=_unlink_private_snap_before_stage5a
+        ):
+            with self.assertRaises(snap.SnapshotIsolationError) as ctx_5a_gone:
+                snap.verify_e01_snapshot_isolated(
+                    evidence_id="ev-f1-5a-gone",
+                    evidence_dir=d,
+                    segments=manifest,
+                    launcher_path=self._launcher_res.output_path,
+                    shim_path=self._shim_res.output_path,
+                    expected_launcher_sha256=self._launcher_res.sha256,
+                    expected_shim_sha256=self._shim_res.sha256,
+                    expected_acquired_sha256=ref["sha256"],
+                    scratch_parent_dir=self._tmp_root,
+                    **self._mode_kwargs(),
+                )
+        self.assertNotIsInstance(ctx_5a_gone.exception, snap.SnapshotIntegrityError)
+        self.assertEqual(ctx_5a_gone.exception.reason_code, "SNAPSHOT_DISAPPEARED_DURING_VERIFICATION")
+
+        # 3. Missing scratch parent directory -> SnapshotOperationalIOError (NOT SnapshotIntegrityError / FileNotFoundError)
+        with self.assertRaises(snap.SnapshotOperationalIOError):
+            snap.verify_e01_snapshot_isolated(
+                evidence_id="ev-f1-no-scratch",
+                evidence_dir=d,
+                segments=manifest,
+                launcher_path=self._launcher_res.output_path,
+                shim_path=self._shim_res.output_path,
+                expected_launcher_sha256=self._launcher_res.sha256,
+                expected_shim_sha256=self._shim_res.sha256,
+                scratch_parent_dir=self._tmp_root / "nonexistent_scratch_dir",
+                **self._mode_kwargs(),
+            )
+
+        # 4. Missing authoritative manifest segment -> SnapshotIntegrityError(MANIFEST_SEGMENT_MISSING)
+        seg_path = d / seg_name
+        orig_bytes = seg_path.read_bytes()
+        seg_path.unlink()
+        try:
+            with self.assertRaises(snap.SnapshotIntegrityError) as ctx_miss:
+                snap.verify_e01_snapshot_isolated(
+                    evidence_id="ev-f1-miss-seg",
+                    evidence_dir=d,
+                    segments=manifest,
+                    launcher_path=self._launcher_res.output_path,
+                    shim_path=self._shim_res.output_path,
+                    expected_launcher_sha256=self._launcher_res.sha256,
+                    expected_shim_sha256=self._shim_res.sha256,
+                    **self._mode_kwargs(),
+                )
+            self.assertEqual(
+                ctx_miss.exception.reason_code,
+                snap.SNAPSHOT_REASON_MANIFEST_SEGMENT_MISSING,
+            )
+        finally:
+            seg_path.write_bytes(orig_bytes)
+
+        # 5. Truncated authoritative manifest segment -> SnapshotIntegrityError(PRE_PARSE_SIZE_MISMATCH)
+        seg_path.write_bytes(orig_bytes[:-128])
+        try:
+            with self.assertRaises(snap.SnapshotIntegrityError) as ctx_trunc:
+                snap.verify_e01_snapshot_isolated(
+                    evidence_id="ev-f1-trunc-seg",
+                    evidence_dir=d,
+                    segments=manifest,
+                    launcher_path=self._launcher_res.output_path,
+                    shim_path=self._shim_res.output_path,
+                    expected_launcher_sha256=self._launcher_res.sha256,
+                    expected_shim_sha256=self._shim_res.sha256,
+                    **self._mode_kwargs(),
+                )
+            self.assertEqual(
+                ctx_trunc.exception.reason_code,
+                snap.SNAPSHOT_REASON_PRE_PARSE_SIZE_MISMATCH,
+            )
+        finally:
+            seg_path.write_bytes(orig_bytes)
+
+        # 6. Live SIGSEGV worker crash -> SandboxWorkerOperationalError(WORKER_SIGNAL_TERMINATED)
+        # Note: ctypes.string_at(1, 1) dereferences non-NULL unmapped page 0 (0x1), guaranteeing
+        # a real hardware SIGSEGV rather than CPython's PyBytes_FromStringAndSize(NULL, 1) alloc.
+        crash_src = self._bin_root / "f1_sigsegv_src"
+        pkg = crash_src / "vestara" / "evidence"
+        pkg.mkdir(parents=True, exist_ok=True)
+        (crash_src / "vestara" / "__init__.py").write_text("", encoding="utf-8")
+        (pkg / "__init__.py").write_text("", encoding="utf-8")
+        (pkg / "ewf_verify_worker.py").write_text("import ctypes\nctypes.string_at(1, 1)\n", encoding="utf-8")
+        if self._euid == 0:
+            os.chown(crash_src, 0, 0)
+        os.chmod(crash_src, 0o755)
+        for p in crash_src.rglob("*"):
+            if self._euid == 0:
+                os.chown(p, 0, 0)
+            os.chmod(p, 0o755 if p.is_dir() else 0o644)
+        with self.assertRaises(snap.SandboxWorkerOperationalError) as ctx_sig:
+            snap.verify_e01_snapshot_isolated(
+                evidence_id="ev-f1-sigsegv",
+                evidence_dir=d,
+                segments=manifest,
+                launcher_path=self._launcher_res.output_path,
+                shim_path=self._shim_res.output_path,
+                expected_launcher_sha256=self._launcher_res.sha256,
+                expected_shim_sha256=self._shim_res.sha256,
+                timeout_seconds=15.0,
+                **self._mode_kwargs(custom_python_src=crash_src),
+            )
+        self.assertNotIsInstance(ctx_sig.exception, snap.SandboxContainerIntegrityError)
+        self.assertEqual(ctx_sig.exception.error_code, "WORKER_SIGNAL_TERMINATED")
+        self.assertIsNotNone(ctx_sig.exception.returncode)
+        self.assertLess(ctx_sig.exception.returncode, 0)
+
+    def test_15_f1_native_c_shim_stream_overrun_truncation_and_overflow(self) -> None:
+        """Native C-shim proof compiling production `_ewf_shim.c` directly:
+        - Overrun + clean EOF -> -11 (excess bytes not forwarded to callback)
+        - Overrun + subsequent read error (EIO / ENOMEM / errno==0) -> -5 / -3 / -8 (NEVER -11)
+        - Short stream + clean EOF -> -11
+        - uint64_t counter overflow -> -9 (NEVER -11)
+        - Exact stream + clean EOF -> 0
+        """
+        shim_c = Path(build_shim.__file__).resolve().parent / "_ewf_shim.c"
+        self.assertTrue(shim_c.is_file(), f"Missing _ewf_shim.c at {shim_c}")
+
+        harness_c = self._tmp_root / "test_f1_c_shim_read_loop.c"
+        harness_bin = self._tmp_root / "test_f1_c_shim_read_loop"
+        harness_src = (
+            f'#include "{shim_c}"\n'
+            r"""
+#include <assert.h>
+
+typedef struct {
+    const ssize_t *steps;
+    const int *errnos;
+    size_t step_count;
+    size_t idx;
+} mock_stream_t;
+
+static ssize_t mock_read_fn(
+    void *reader_ctx,
+    uint8_t *buf,
+    size_t buf_size,
+    char *err_buf,
+    size_t err_buf_size,
+    int *out_saved_errno
+) {
+    (void)buf;
+    (void)buf_size;
+    mock_stream_t *ms = (mock_stream_t *)reader_ctx;
+    if (ms->idx >= ms->step_count) {
+        return 0;
+    }
+    ssize_t val = ms->steps[ms->idx];
+    int err = ms->errnos[ms->idx];
+    ms->idx += 1U;
+    if (val < 0) {
+        if (out_saved_errno != NULL) {
+            *out_saved_errno = err;
+        }
+        set_err(err_buf, err_buf_size, "mock read failure errno=%d", err);
+        return -1;
+    }
+    return val;
+}
+
+static int count_cb(const uint8_t *data, size_t len, void *user_ctx) {
+    (void)data;
+    uint64_t *cb_bytes = (uint64_t *)user_ctx;
+    *cb_bytes += (uint64_t)len;
+    return 0;
+}
+
+int main(void) {
+    uint8_t buf[4096];
+    memset(buf, 0, sizeof(buf));
+    char err_buf[512];
+    uint64_t total_out = 0ULL;
+    uint64_t cb_bytes = 0ULL;
+
+    /* 1. Stream exceeds media_size, then clean EOF -> -11 (excess not forwarded) */
+    {
+        const ssize_t steps[] = { 4096, 512, 0 };
+        const int errs[] = { 0, 0, 0 };
+        mock_stream_t ms = { steps, errs, 3U, 0U };
+        cb_bytes = 0ULL;
+        total_out = 0ULL;
+        err_buf[0] = '\0';
+        int rc = stream_logical_read_loop(
+            mock_read_fn, &ms, buf, sizeof(buf), 4096ULL,
+            count_cb, &cb_bytes, &total_out, err_buf, sizeof(err_buf)
+        );
+        assert(rc == VESTARA_EWF_RC_ERR_STREAM_LENGTH_MISMATCH);
+        assert(ms.idx == 3U);
+        assert(cb_bytes == 4096ULL);
+    }
+
+    /* 2a. Stream exceeds media_size, then read fails with EIO -> -5 (NEVER -11) */
+    {
+        const ssize_t steps[] = { 4096, 512, -1 };
+        const int errs[] = { 0, 0, EIO };
+        mock_stream_t ms = { steps, errs, 3U, 0U };
+        cb_bytes = 0ULL;
+        err_buf[0] = '\0';
+        int rc = stream_logical_read_loop(
+            mock_read_fn, &ms, buf, sizeof(buf), 4096ULL,
+            count_cb, &cb_bytes, &total_out, err_buf, sizeof(err_buf)
+        );
+        assert(rc == VESTARA_EWF_RC_ERR_IO_OR_OS);
+        assert(ms.idx == 3U);
+        assert(cb_bytes == 4096ULL);
+    }
+
+    /* 2b. Stream exceeds media_size, then read fails with ENOMEM -> -3 (NEVER -11) */
+    {
+        const ssize_t steps[] = { 4096, 512, -1 };
+        const int errs[] = { 0, 0, ENOMEM };
+        mock_stream_t ms = { steps, errs, 3U, 0U };
+        cb_bytes = 0ULL;
+        int rc = stream_logical_read_loop(
+            mock_read_fn, &ms, buf, sizeof(buf), 4096ULL,
+            count_cb, &cb_bytes, &total_out, err_buf, sizeof(err_buf)
+        );
+        assert(rc == VESTARA_EWF_RC_ERR_OOM);
+        assert(ms.idx == 3U);
+    }
+
+    /* 2c. Stream exceeds media_size, then opaque libewf error (errno==0) -> -8 (NEVER -11) */
+    {
+        const ssize_t steps[] = { 4096, 512, -1 };
+        const int errs[] = { 0, 0, 0 };
+        mock_stream_t ms = { steps, errs, 3U, 0U };
+        cb_bytes = 0ULL;
+        int rc = stream_logical_read_loop(
+            mock_read_fn, &ms, buf, sizeof(buf), 4096ULL,
+            count_cb, &cb_bytes, &total_out, err_buf, sizeof(err_buf)
+        );
+        assert(rc == VESTARA_EWF_RC_ERR_LIBEWF_UNCLASSIFIED);
+        assert(ms.idx == 3U);
+    }
+
+    /* 3. Stream shorter than media_size, then clean EOF -> -11 */
+    {
+        const ssize_t steps[] = { 2048, 0 };
+        const int errs[] = { 0, 0 };
+        mock_stream_t ms = { steps, errs, 2U, 0U };
+        cb_bytes = 0ULL;
+        int rc = stream_logical_read_loop(
+            mock_read_fn, &ms, buf, sizeof(buf), 4096ULL,
+            count_cb, &cb_bytes, &total_out, err_buf, sizeof(err_buf)
+        );
+        assert(rc == VESTARA_EWF_RC_ERR_STREAM_LENGTH_MISMATCH);
+        assert(ms.idx == 2U);
+        assert(cb_bytes == 2048ULL);
+    }
+
+    /* 4. uint64_t byte counter overflow -> -9 (NEVER -11) */
+    {
+        const ssize_t steps[] = { SSIZE_MAX, SSIZE_MAX, 2, 0 };
+        const int errs[] = { 0, 0, 0, 0 };
+        mock_stream_t ms = { steps, errs, 4U, 0U };
+        cb_bytes = 0ULL;
+        int rc = stream_logical_read_loop(
+            mock_read_fn, &ms, buf, sizeof(buf), 4096ULL,
+            count_cb, &cb_bytes, &total_out, err_buf, sizeof(err_buf)
+        );
+        assert(rc == VESTARA_EWF_RC_ERR_INTERNAL_BOOKKEEPING);
+        assert(ms.idx == 3U);
+        assert(cb_bytes == 0ULL);
+    }
+
+    /* 5. Exact match + clean EOF -> 0 */
+    {
+        const ssize_t steps[] = { 2048, 2048, 0 };
+        const int errs[] = { 0, 0, 0 };
+        mock_stream_t ms = { steps, errs, 3U, 0U };
+        cb_bytes = 0ULL;
+        total_out = 0ULL;
+        int rc = stream_logical_read_loop(
+            mock_read_fn, &ms, buf, sizeof(buf), 4096ULL,
+            count_cb, &cb_bytes, &total_out, err_buf, sizeof(err_buf)
+        );
+        assert(rc == VESTARA_EWF_RC_OK);
+        assert(ms.idx == 3U);
+        assert(total_out == 4096ULL);
+        assert(cb_bytes == 4096ULL);
+    }
+
+    printf("C_SHIM_READ_LOOP_TESTS_OK\n");
+    return 0;
+}
+"""
+        )
+        harness_c.write_text(harness_src, encoding="utf-8")
+        comp = subprocess.run(
+            [
+                "gcc",
+                "-std=c11",
+                "-O2",
+                "-Wall",
+                "-Wextra",
+                "-Werror",
+                "-Wconversion",
+                "-Wformat=2",
+                "-Wstrict-prototypes",
+                str(harness_c),
+                "-lewf",
+                "-o",
+                str(harness_bin),
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(comp.returncode, 0, msg=comp.stdout + comp.stderr)
+        run = subprocess.run([str(harness_bin)], capture_output=True, text=True, check=False)
+        self.assertEqual(run.returncode, 0, msg=run.stdout + run.stderr)
+        self.assertIn("C_SHIM_READ_LOOP_TESTS_OK", run.stdout)
+
+
+class TestF1WorkerErrorContractAndBadSectorValidation(unittest.TestCase):
+    """Cross-platform F1 tests: structured envelopes, C-shim rc mapping, and coalesced uint32 boundaries."""
+
+    def test_f1_01_worker_envelope_strict_class_and_code_validation(self) -> None:
+        # 1. Every allowlisted CONTAINER_INTEGRITY_ERROR code -> SandboxContainerIntegrityError
+        for code in sorted(worker.CONTAINER_INTEGRITY_ERROR_CODES):
+            payload = json.dumps(
+                {
+                    "schema_version": 1,
+                    "ok": False,
+                    "error_class": worker.ERROR_CLASS_CONTAINER_INTEGRITY,
+                    "error_code": code,
+                    "error_type": "ContainerIntegrityError",
+                    "error_message": "integrity detail",
+                }
+            ).encode("utf-8")
+            with self.assertRaises(snap.SandboxContainerIntegrityError) as ctx:
+                snap.parse_worker_response_payload(
+                    payload,
+                    expected_segment_paths=["/snap/ev.E01"],
+                    compute_readable_extents_v1=True,
+                )
+            self.assertEqual(ctx.exception.error_class, worker.ERROR_CLASS_CONTAINER_INTEGRITY)
+            self.assertEqual(ctx.exception.error_code, code)
+
+        # 2. Every allowlisted OPERATIONAL_ERROR code (even with adversarial tamper keywords!) -> operational
+        for code in sorted(worker.OPERATIONAL_ERROR_CODES):
+            payload = json.dumps(
+                {
+                    "schema_version": 1,
+                    "ok": False,
+                    "error_class": worker.ERROR_CLASS_OPERATIONAL,
+                    "error_code": code,
+                    "error_type": "EwfReadError",
+                    "error_message": "libewf ewf sha256 mismatch digest mismatch corrupt truncated",
+                }
+            ).encode("utf-8")
+            with self.assertRaises(snap.SandboxWorkerOperationalError) as ctx:
+                snap.parse_worker_response_payload(
+                    payload,
+                    expected_segment_paths=["/snap/ev.E01"],
+                    compute_readable_extents_v1=True,
+                )
+            self.assertNotIsInstance(ctx.exception, snap.SandboxContainerIntegrityError)
+            self.assertEqual(ctx.exception.error_code, code)
+
+        # 3. Missing, unknown, or cross-class mismatched envelopes -> WORKER_MALFORMED_ERROR_ENVELOPE
+        bad_envelopes = [
+            {"schema_version": 1, "ok": False, "error_type": "EwfReadError", "error_message": "ewf corrupt"},
+            {
+                "schema_version": 1,
+                "ok": False,
+                "error_class": worker.ERROR_CLASS_CONTAINER_INTEGRITY,
+                "error_code": "RESOURCE_EXHAUSTION",
+                "error_type": "MemoryError",
+                "error_message": "swapped class/code",
+            },
+            {
+                "schema_version": 1,
+                "ok": False,
+                "error_class": worker.ERROR_CLASS_OPERATIONAL,
+                "error_code": "CONTAINER_ACQUIRED_SHA256_MISMATCH",
+                "error_type": "ContainerIntegrityError",
+                "error_message": "swapped class/code",
+            },
+            {
+                "schema_version": 1,
+                "ok": False,
+                "error_class": worker.ERROR_CLASS_CONTAINER_INTEGRITY,
+                "error_code": "UNREGISTERED_CODE",
+                "error_type": "ContainerIntegrityError",
+                "error_message": "unknown code",
+            },
+            {
+                "schema_version": 1,
+                "ok": False,
+                "error_class": 123,
+                "error_code": "CONTAINER_STORED_MD5_MISMATCH",
+                "error_type": "ContainerIntegrityError",
+                "error_message": "non-string class",
+            },
+        ]
+        for env in bad_envelopes:
+            with self.assertRaises(snap.SandboxWorkerOperationalError) as ctx:
+                snap.parse_worker_response_payload(
+                    json.dumps(env).encode("utf-8"),
+                    expected_segment_paths=["/snap/ev.E01"],
+                    compute_readable_extents_v1=True,
+                )
+            self.assertNotIsInstance(ctx.exception, snap.SandboxContainerIntegrityError)
+            self.assertEqual(ctx.exception.error_code, "WORKER_MALFORMED_ERROR_ENVELOPE")
+
+    def test_f1_02_validate_container_bad_sector_metadata_uint32_coalesced_overflow_and_bools(self) -> None:
+        u32 = ewf_shim.UINT32_MAX
+        media_2p32 = (u32 + 1) * 512  # exact 2^32 sectors of 512 bytes
+
+        # Valid exact UINT32_MAX endpoint single range
+        self.assertEqual(
+            worker.validate_container_bad_sector_metadata(
+                [(u32, 1)],
+                media_size_bytes=media_2p32,
+                bytes_per_sector=512,
+                max_error_ranges=64,
+            ),
+            ((u32, 1),),
+        )
+        # Valid adjacent ranges coalescing to count == UINT32_MAX (last sector UINT32_MAX - 1)
+        self.assertEqual(
+            worker.validate_container_bad_sector_metadata(
+                [(0, 0x80000000), (0x80000000, 0x7FFFFFFF)],
+                media_size_bytes=media_2p32,
+                bytes_per_sector=512,
+                max_error_ranges=64,
+            ),
+            ((0, u32),),
+        )
+        # Valid adjacent ranges coalescing to count == UINT32_MAX ending at exact UINT32_MAX
+        self.assertEqual(
+            worker.validate_container_bad_sector_metadata(
+                [(1, 0x80000000), (0x80000001, 0x7FFFFFFF)],
+                media_size_bytes=media_2p32,
+                bytes_per_sector=512,
+                max_error_ranges=64,
+            ),
+            ((1, u32),),
+        )
+
+        # Two adjacent INDIVIDUALLY VALID ranges whose combined count is UINT32_MAX + 1 -> InvalidContainerBadSectorMetadataError
+        with self.assertRaises(worker.InvalidContainerBadSectorMetadataError):
+            worker.validate_container_bad_sector_metadata(
+                [(0, 0x80000000), (0x80000000, 0x80000000)],
+                media_size_bytes=media_2p32,
+                bytes_per_sector=512,
+                max_error_ranges=64,
+            )
+
+        # Adjacent ranges whose combined endpoint overflows UINT32_MAX -> InvalidContainerBadSectorMetadataError
+        with self.assertRaises(worker.InvalidContainerBadSectorMetadataError):
+            worker.validate_container_bad_sector_metadata(
+                [(10, 5), (15, u32 - 5)],
+                media_size_bytes=(u32 + 100) * 512,
+                bytes_per_sector=512,
+                max_error_ranges=64,
+            )
+
+        # Single range overflowing UINT32_MAX endpoint -> InvalidContainerBadSectorMetadataError
+        with self.assertRaises(worker.InvalidContainerBadSectorMetadataError):
+            worker.validate_container_bad_sector_metadata(
+                [(u32, 2)],
+                media_size_bytes=(u32 + 10) * 512,
+                bytes_per_sector=512,
+                max_error_ranges=64,
+            )
+
+        # Other established container format violations -> InvalidContainerBadSectorMetadataError
+        for bad_kwargs in (
+            dict(raw_ranges=[(0, 0)], media_size_bytes=4096, bytes_per_sector=512, max_error_ranges=64),
+            dict(raw_ranges=[(-1, 1)], media_size_bytes=4096, bytes_per_sector=512, max_error_ranges=64),
+            dict(raw_ranges=[(8, 1)], media_size_bytes=4096, bytes_per_sector=512, max_error_ranges=64),
+            dict(raw_ranges=[(2, 3), (4, 1)], media_size_bytes=8192, bytes_per_sector=512, max_error_ranges=64),
+            dict(raw_ranges=[(5, 1), (2, 1)], media_size_bytes=8192, bytes_per_sector=512, max_error_ranges=64),
+            dict(raw_ranges=[], media_size_bytes=4096, bytes_per_sector=1024, max_error_ranges=64),
+            dict(raw_ranges=[], media_size_bytes=0, bytes_per_sector=512, max_error_ranges=64),
+            dict(raw_ranges=[], media_size_bytes=513, bytes_per_sector=512, max_error_ranges=64),
+        ):
+            with self.assertRaises(worker.InvalidContainerBadSectorMetadataError):
+                worker.validate_container_bad_sector_metadata(**bad_kwargs)
+
+        # Strict boolean rejection -> OperationalWorkerError("SHIM_INVALID_ARGUMENT"), NEVER tampering
+        for bool_kwargs in (
+            dict(raw_ranges=[], media_size_bytes=True, bytes_per_sector=512, max_error_ranges=64),
+            dict(raw_ranges=[], media_size_bytes=4096, bytes_per_sector=True, max_error_ranges=64),
+            dict(raw_ranges=[], media_size_bytes=4096, bytes_per_sector=512, max_error_ranges=True),
+            dict(raw_ranges=[(True, 1)], media_size_bytes=4096, bytes_per_sector=512, max_error_ranges=64),
+            dict(raw_ranges=[(0, True)], media_size_bytes=4096, bytes_per_sector=512, max_error_ranges=64),
+            dict(raw_ranges=[(False, 1)], media_size_bytes=4096, bytes_per_sector=512, max_error_ranges=64),
+        ):
+            with self.assertRaises(worker.OperationalWorkerError) as ctx_b:
+                worker.validate_container_bad_sector_metadata(**bool_kwargs)
+            self.assertEqual(ctx_b.exception.error_code, "SHIM_INVALID_ARGUMENT")
+
+        # Exceeding caller max_error_ranges -> OperationalWorkerError("SHIM_CAPACITY_EXCEEDED"), NEVER tampering
+        with self.assertRaises(worker.OperationalWorkerError) as ctx_cap:
+            worker.validate_container_bad_sector_metadata(
+                [(0, 1), (2, 1)],
+                media_size_bytes=4096,
+                bytes_per_sector=512,
+                max_error_ranges=1,
+            )
+        self.assertEqual(ctx_cap.exception.error_code, "SHIM_CAPACITY_EXCEEDED")
+
+    def test_f1_03_shim_rc_mapping_and_callback_exception_preservation(self) -> None:
+        req = worker.WorkerVerifyRequest(
+            shim_path=worker.SANDBOX_SHIM_PATH,
+            shim_sha256="a" * 64,
+            segment_paths=("/snap/ev.E01",),
+            expected_media_size_bytes=4096,
+            expected_acquired_sha256=None,
+            expected_acquired_blake2b=None,
+            expected_md5_hex=None,
+            expected_sha1_hex=None,
+            expected_bad_sector_ranges=None,
+            compute_readable_extents_v1=True,
+            max_error_ranges=64,
+            read_chunk_bytes=4096,
+        )
+        ident = {"pid": 1, "uid": 65534, "euid": 65534, "gid": 65534, "egid": 65534}
+
+        def _make_fake_shim(rc_val: int, invoke_cb_exc: BaseException | None = None) -> Any:
+            def _reader(
+                _paths, _cnt, _chunk_sz, cb, _ctx, meta_ptr, _err_ranges, _max_err, err_buf, _err_sz
+            ):
+                if invoke_cb_exc is not None:
+                    meta = ctypes.cast(meta_ptr, ctypes.POINTER(ewf_shim._CReadMetadata)).contents
+                    meta.media_size = 4096
+                    meta.bytes_per_sector = 512
+                    meta.error_ranges_copied = 0
+                    buf = ctypes.create_string_buffer(b"\x00" * 4096)
+                    cb(ctypes.cast(buf, ctypes.c_void_p), 4096, None)
+                    return ewf_shim.VESTARA_EWF_RC_ERR_CALLBACK
+                msg = b"libewf ewf sha256 mismatch digest mismatch corrupt truncated EwfReadError"
+                ctypes.memmove(err_buf, msg, len(msg))
+                return rc_val
+
+            return SimpleNamespace(
+                cdll=SimpleNamespace(vestara_ewf_reader_stream_logical=_reader),
+                libewf_version="20140816",
+            )
+
+        op_cases = (
+            (ewf_shim.VESTARA_EWF_RC_ERR_GENERIC, "WORKER_INTERNAL_ERROR"),
+            (ewf_shim.VESTARA_EWF_RC_ERR_INVALID_ARG, "SHIM_INVALID_ARGUMENT"),
+            (ewf_shim.VESTARA_EWF_RC_ERR_OOM, "RESOURCE_EXHAUSTION"),
+            (ewf_shim.VESTARA_EWF_RC_ERR_PARSER_INIT, "SHIM_PARSER_INIT_FAILED"),
+            (ewf_shim.VESTARA_EWF_RC_ERR_IO_OR_OS, "SHIM_IO_OR_OS_ERROR"),
+            (ewf_shim.VESTARA_EWF_RC_ERR_CAPACITY, "SHIM_CAPACITY_EXCEEDED"),
+            (ewf_shim.VESTARA_EWF_RC_ERR_LIBEWF_UNCLASSIFIED, "SHIM_LIBEWF_UNCLASSIFIED_ERROR"),
+            (ewf_shim.VESTARA_EWF_RC_ERR_INTERNAL_BOOKKEEPING, "WORKER_INTERNAL_ERROR"),
+            (-99, "WORKER_INTERNAL_ERROR"),
+        )
+        with (
+            mock.patch.object(worker, "assert_ewf_runtime_isolation", return_value=None),
+            mock.patch.object(worker, "assert_no_rwx_mappings", return_value=(4, 0)),
+        ):
+            for rc_val, exp_code in op_cases:
+                with self.subTest(rc=rc_val):
+                    with self.assertRaises(worker.OperationalWorkerError) as ctx:
+                        worker.execute_sandboxed_stream_verification(
+                            _make_fake_shim(rc_val),
+                            lambda d, n, c: worker._static_chunk_dispatch(d, n, c),
+                            req,
+                            worker_identity=ident,
+                            pre_seccomp_exec_map_count=4,
+                            transitioned_rwx_count=0,
+                            seccomp_instruction_count=10,
+                        )
+                    self.assertEqual(ctx.exception.error_code, exp_code)
+                    self.assertEqual(
+                        worker._classify_worker_exception(ctx.exception),
+                        (worker.ERROR_CLASS_OPERATIONAL, exp_code),
+                    )
+
+            # -11 clean-read stream-length mismatch -> ContainerIntegrityError
+            with self.assertRaises(worker.ContainerIntegrityError) as ctx_len:
+                worker.execute_sandboxed_stream_verification(
+                    _make_fake_shim(ewf_shim.VESTARA_EWF_RC_ERR_STREAM_LENGTH_MISMATCH),
+                    lambda d, n, c: worker._static_chunk_dispatch(d, n, c),
+                    req,
+                    worker_identity=ident,
+                    pre_seccomp_exec_map_count=4,
+                    transitioned_rwx_count=0,
+                    seccomp_instruction_count=10,
+                )
+            self.assertEqual(ctx_len.exception.error_code, "CONTAINER_STREAM_LENGTH_MISMATCH")
+
+            # Internal ValueError inside ReadableExtentsV1Hasher -> NOT wrapped as ContainerIntegrityError!
+            with mock.patch.object(
+                worker, "ReadableExtentsV1Hasher", side_effect=ValueError("internal programming bug")
+            ):
+                with self.assertRaises(ValueError) as ctx_ve:
+                    worker.execute_sandboxed_stream_verification(
+                        _make_fake_shim(0, invoke_cb_exc=ValueError("boom")),
+                        lambda d, n, c: worker._static_chunk_dispatch(d, n, c),
+                        req,
+                        worker_identity=ident,
+                        pre_seccomp_exec_map_count=4,
+                        transitioned_rwx_count=0,
+                        seccomp_instruction_count=10,
+                    )
+                self.assertNotIsInstance(ctx_ve.exception, worker.ContainerIntegrityError)
+                self.assertEqual(
+                    worker._classify_worker_exception(ctx_ve.exception),
+                    (worker.ERROR_CLASS_OPERATIONAL, "WORKER_INTERNAL_ERROR"),
+                )
+
+            # MemoryError & OSError(EIO) inside callback stay operational
+            for exc_obj, exp_code in (
+                (MemoryError("oom ewf corrupt"), "RESOURCE_EXHAUSTION"),
+                (OSError(errno.EIO, "io failure ewf"), "SHIM_IO_OR_OS_ERROR"),
+                (UnsafeEvidencePathError("unsafe path"), "SHIM_LOAD_FAILED"),
+            ):
+                with mock.patch.object(worker, "ReadableExtentsV1Hasher", side_effect=exc_obj):
+                    with self.assertRaises(type(exc_obj)) as ctx_cb:
+                        worker.execute_sandboxed_stream_verification(
+                            _make_fake_shim(0, invoke_cb_exc=exc_obj),
+                            lambda d, n, c: worker._static_chunk_dispatch(d, n, c),
+                            req,
+                            worker_identity=ident,
+                            pre_seccomp_exec_map_count=4,
+                            transitioned_rwx_count=0,
+                            seccomp_instruction_count=10,
+                        )
+                    self.assertEqual(
+                        worker._classify_worker_exception(ctx_cb.exception),
+                        (worker.ERROR_CLASS_OPERATIONAL, exp_code),
+                    )
 
 
 if __name__ == "__main__":

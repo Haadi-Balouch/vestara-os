@@ -90,9 +90,13 @@ if [[ "${1:-}" == "--prep-only" ]]; then
         make -j"$(nproc)" prepare scripts
         make -j"$(nproc)" \
             block/blk-core.o \
+            block/blk-mq-debugfs.o \
             block/ioctl.o \
             block/genhd.o \
             drivers/scsi/scsi_ioctl.o \
+            drivers/scsi/sg.o \
+            drivers/scsi/scsi_bsg.o \
+            drivers/scsi/scsi_error.o \
             drivers/nvme/host/ioctl.o
     )
     echo "==> --prep-only succeeded: all patched block, SCSI, and NVMe objects compiled cleanly."

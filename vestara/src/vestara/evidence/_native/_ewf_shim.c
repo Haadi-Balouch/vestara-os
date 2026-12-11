@@ -45,6 +45,22 @@
 #define VESTARA_EWF_MD5_BYTES ((size_t)16U)
 #define VESTARA_EWF_SHA1_BYTES ((size_t)20U)
 
+/* Typed ABI-compatible reader return codes for vestara_ewf_reader_stream_logical().
+ * Zero means success. Negative values separate operational/OS/library failures from
+ * independently proven clean-read stream-length mismatches (-11). Opaque libewf
+ * failures with errno == 0 return -8 (operational, never inferred as tampering). */
+#define VESTARA_EWF_RC_OK (0)
+#define VESTARA_EWF_RC_ERR_GENERIC (-1)
+#define VESTARA_EWF_RC_ERR_INVALID_ARG (-2)
+#define VESTARA_EWF_RC_ERR_OOM (-3)
+#define VESTARA_EWF_RC_ERR_PARSER_INIT (-4)
+#define VESTARA_EWF_RC_ERR_IO_OR_OS (-5)
+#define VESTARA_EWF_RC_ERR_CALLBACK (-6)
+#define VESTARA_EWF_RC_ERR_CAPACITY (-7)
+#define VESTARA_EWF_RC_ERR_LIBEWF_UNCLASSIFIED (-8)
+#define VESTARA_EWF_RC_ERR_INTERNAL_BOOKKEEPING (-9)
+#define VESTARA_EWF_RC_ERR_STREAM_LENGTH_MISMATCH (-11)
+
 typedef struct vestara_ewf_writer vestara_ewf_writer_t;
 
 struct vestara_ewf_writer {
@@ -221,6 +237,134 @@ static int set_optional_header(
     return 0;
 }
 
+static int classify_libewf_errno(int saved_errno) {
+    if (saved_errno == ENOMEM) {
+        return VESTARA_EWF_RC_ERR_OOM;
+    }
+    if (saved_errno != 0) {
+        return VESTARA_EWF_RC_ERR_IO_OR_OS;
+    }
+    return VESTARA_EWF_RC_ERR_LIBEWF_UNCLASSIFIED;
+}
+
+typedef ssize_t (*vestara_read_chunk_fn)(
+    void *reader_ctx,
+    uint8_t *buf,
+    size_t buf_size,
+    char *err_buf,
+    size_t err_buf_size,
+    int *out_saved_errno
+);
+
+typedef struct vestara_libewf_read_ctx {
+    libewf_handle_t *handle;
+} vestara_libewf_read_ctx_t;
+
+static ssize_t libewf_read_chunk_adapter(
+    void *reader_ctx,
+    uint8_t *buf,
+    size_t buf_size,
+    char *err_buf,
+    size_t err_buf_size,
+    int *out_saved_errno
+) {
+    vestara_libewf_read_ctx_t *ctx = (vestara_libewf_read_ctx_t *)reader_ctx;
+    libewf_error_t *ewf_err = NULL;
+    errno = 0;
+    ssize_t n = libewf_handle_read_buffer(ctx->handle, buf, buf_size, &ewf_err);
+    if (n < 0) {
+        int saved_errno = errno;
+        if (out_saved_errno != NULL) {
+            *out_saved_errno = saved_errno;
+        }
+        set_libewf_err(err_buf, err_buf_size, "libewf_handle_read_buffer failed", &ewf_err);
+        return -1;
+    }
+    return n;
+}
+
+/* Stream chunks until clean EOF (n == 0) or an operational read/bookkeeping error.
+ * Returns VESTARA_EWF_RC_ERR_STREAM_LENGTH_MISMATCH (-11) ONLY after every read
+ * succeeds and clean EOF is reached with total_read != media_size. If total_read
+ * exceeds media_size mid-stream, excess bytes are not forwarded to chunk_cb while
+ * the loop keeps draining to establish clean EOF vs. subsequent operational error. */
+static int stream_logical_read_loop(
+    vestara_read_chunk_fn read_fn,
+    void *reader_ctx,
+    uint8_t *read_buf,
+    size_t read_chunk_bytes,
+    uint64_t media_size,
+    vestara_ewf_chunk_cb chunk_cb,
+    void *user_ctx,
+    uint64_t *out_total_read,
+    char *err_buf,
+    size_t err_buf_size
+) {
+    uint64_t total_read = 0ULL;
+    bool exceeded_media_size = false;
+
+    while (true) {
+        int saved_errno = 0;
+        ssize_t n = read_fn(
+            reader_ctx,
+            read_buf,
+            read_chunk_bytes,
+            err_buf,
+            err_buf_size,
+            &saved_errno
+        );
+        if (n < 0) {
+            return classify_libewf_errno(saved_errno);
+        }
+        if (n == 0) {
+            break;
+        }
+        size_t chunk_len = (size_t)n;
+        if ((uint64_t)chunk_len > (UINT64_MAX - total_read)) {
+            set_err(err_buf, err_buf_size, "read byte counter overflow");
+            return VESTARA_EWF_RC_ERR_INTERNAL_BOOKKEEPING;
+        }
+        total_read += (uint64_t)chunk_len;
+        if (total_read > media_size) {
+            exceeded_media_size = true;
+            continue;
+        }
+        if (!exceeded_media_size && chunk_cb != NULL) {
+            int cb_rc = chunk_cb(read_buf, chunk_len, user_ctx);
+            if (cb_rc != 0) {
+                set_err(err_buf, err_buf_size, "reader chunk callback aborted with code %d", cb_rc);
+                return VESTARA_EWF_RC_ERR_CALLBACK;
+            }
+        }
+    }
+
+    if (total_read != media_size) {
+        if (total_read > media_size) {
+            set_err(
+                err_buf,
+                err_buf_size,
+                "read stream (%" PRIu64 ") exceeded declared media_size (%" PRIu64 ") at clean EOF",
+                total_read,
+                media_size
+            );
+        } else {
+            set_err(
+                err_buf,
+                err_buf_size,
+                "logical bytes read (%" PRIu64 ") != declared media_size (%" PRIu64 "): incomplete or truncated E01 segment set",
+                total_read,
+                media_size
+            );
+        }
+        return VESTARA_EWF_RC_ERR_STREAM_LENGTH_MISMATCH;
+    }
+
+    if (out_total_read != NULL) {
+        *out_total_read = total_read;
+    }
+    return VESTARA_EWF_RC_OK;
+}
+
 static int get_optional_header(
     libewf_handle_t *handle,
     const char *identifier,
@@ -230,10 +374,11 @@ static int get_optional_header(
     size_t err_buf_size
 ) {
     if (out_buf == NULL || out_buf_size == 0U) {
-        return 0;
+        return VESTARA_EWF_RC_OK;
     }
     out_buf[0] = '\0';
     libewf_error_t *ewf_err = NULL;
+    errno = 0;
     int rc = libewf_handle_get_utf8_header_value(
         handle,
         (const uint8_t *)identifier,
@@ -244,16 +389,17 @@ static int get_optional_header(
     );
     if (rc == 1) {
         out_buf[out_buf_size - 1U] = '\0';
-        return 0;
+        return VESTARA_EWF_RC_OK;
     }
     if (rc == 0) {
         out_buf[0] = '\0';
-        return 0;
+        return VESTARA_EWF_RC_OK;
     }
     /* If the stored value is longer than our fixed buffer, libewf returns -1;
      * propagate cleanly rather than silently truncating forensic headers. */
+    int saved_errno = errno;
     set_libewf_err(err_buf, err_buf_size, "libewf_handle_get_utf8_header_value failed", &ewf_err);
-    return -1;
+    return classify_libewf_errno(saved_errno);
 }
 
 static bool validate_writer_config(
@@ -848,13 +994,13 @@ VESTARA_EWF_EXPORT int vestara_ewf_reader_stream_logical(
 ) {
     if (out_meta == NULL) {
         set_err(err_buf, err_buf_size, "out_meta must not be NULL");
-        return -1;
+        return VESTARA_EWF_RC_ERR_INVALID_ARG;
     }
     memset(out_meta, 0, sizeof(*out_meta));
 
     if (segment_paths == NULL || segment_count == 0U || segment_count > (size_t)INT_MAX) {
         set_err(err_buf, err_buf_size, "segment_paths must contain at least 1 segment");
-        return -1;
+        return VESTARA_EWF_RC_ERR_INVALID_ARG;
     }
     if (read_chunk_bytes < VESTARA_EWF_MIN_READ_CHUNK || read_chunk_bytes > VESTARA_EWF_MAX_READ_CHUNK) {
         set_err(
@@ -865,7 +1011,7 @@ VESTARA_EWF_EXPORT int vestara_ewf_reader_stream_logical(
             VESTARA_EWF_MIN_READ_CHUNK,
             VESTARA_EWF_MAX_READ_CHUNK
         );
-        return -1;
+        return VESTARA_EWF_RC_ERR_INVALID_ARG;
     }
 
     /* Validate all segment paths are non-empty and deduplicate in O(n log n). */
@@ -875,10 +1021,10 @@ VESTARA_EWF_EXPORT int vestara_ewf_reader_stream_logical(
         free(sorted_paths);
         free(mutable_paths);
         set_err(err_buf, err_buf_size, "out of memory allocating segment path list");
-        return -1;
+        return VESTARA_EWF_RC_ERR_OOM;
     }
 
-    int rc = -1;
+    int rc = VESTARA_EWF_RC_ERR_GENERIC;
     libewf_handle_t *handle = NULL;
     bool handle_open = false;
     uint8_t *read_buf = NULL;
@@ -887,12 +1033,14 @@ VESTARA_EWF_EXPORT int vestara_ewf_reader_stream_logical(
     for (size_t i = 0U; i < segment_count; ++i) {
         if (segment_paths[i] == NULL || segment_paths[i][0] == '\0') {
             set_err(err_buf, err_buf_size, "segment_paths[%zu] is NULL or empty", i);
+            rc = VESTARA_EWF_RC_ERR_INVALID_ARG;
             goto cleanup;
         }
         sorted_paths[i] = segment_paths[i];
         mutable_paths[i] = dup_cstr(segment_paths[i]);
         if (mutable_paths[i] == NULL) {
             set_err(err_buf, err_buf_size, "out of memory copying segment path");
+            rc = VESTARA_EWF_RC_ERR_OOM;
             goto cleanup;
         }
     }
@@ -901,14 +1049,19 @@ VESTARA_EWF_EXPORT int vestara_ewf_reader_stream_logical(
     for (size_t i = 1U; i < segment_count; ++i) {
         if (strcmp(sorted_paths[i - 1U], sorted_paths[i]) == 0) {
             set_err(err_buf, err_buf_size, "duplicate segment path supplied: %s", sorted_paths[i]);
+            rc = VESTARA_EWF_RC_ERR_INVALID_ARG;
             goto cleanup;
         }
     }
 
+    errno = 0;
     if (libewf_handle_initialize(&handle, &ewf_err) != 1) {
+        int saved_errno = errno;
         set_libewf_err(err_buf, err_buf_size, "libewf_handle_initialize failed", &ewf_err);
+        rc = (saved_errno == ENOMEM) ? VESTARA_EWF_RC_ERR_OOM : VESTARA_EWF_RC_ERR_PARSER_INIT;
         goto cleanup;
     }
+    errno = 0;
     if (
         libewf_handle_open(
             handle,
@@ -918,7 +1071,9 @@ VESTARA_EWF_EXPORT int vestara_ewf_reader_stream_logical(
             &ewf_err
         ) != 1
     ) {
+        int saved_errno = errno;
         set_libewf_err(err_buf, err_buf_size, "libewf_handle_open(READ) failed", &ewf_err);
+        rc = classify_libewf_errno(saved_errno);
         goto cleanup;
     }
     handle_open = true;
@@ -931,28 +1086,46 @@ VESTARA_EWF_EXPORT int vestara_ewf_reader_stream_logical(
     int8_t comp_level = 0;
     uint8_t comp_flags = 0U;
 
+    errno = 0;
     if (libewf_handle_get_media_size(handle, &media_size, &ewf_err) != 1) {
+        int saved_errno = errno;
         set_libewf_err(err_buf, err_buf_size, "libewf_handle_get_media_size failed", &ewf_err);
+        rc = classify_libewf_errno(saved_errno);
         goto cleanup;
     }
+    errno = 0;
     if (libewf_handle_get_bytes_per_sector(handle, &bps, &ewf_err) != 1) {
+        int saved_errno = errno;
         set_libewf_err(err_buf, err_buf_size, "libewf_handle_get_bytes_per_sector failed", &ewf_err);
+        rc = classify_libewf_errno(saved_errno);
         goto cleanup;
     }
+    errno = 0;
     if (libewf_handle_get_sectors_per_chunk(handle, &spc, &ewf_err) != 1) {
+        int saved_errno = errno;
         set_libewf_err(err_buf, err_buf_size, "libewf_handle_get_sectors_per_chunk failed", &ewf_err);
+        rc = classify_libewf_errno(saved_errno);
         goto cleanup;
     }
+    errno = 0;
     if (libewf_handle_get_maximum_segment_size(handle, &max_seg, &ewf_err) != 1) {
+        int saved_errno = errno;
         set_libewf_err(err_buf, err_buf_size, "libewf_handle_get_maximum_segment_size failed", &ewf_err);
+        rc = classify_libewf_errno(saved_errno);
         goto cleanup;
     }
+    errno = 0;
     if (libewf_handle_get_format(handle, &fmt, &ewf_err) != 1) {
+        int saved_errno = errno;
         set_libewf_err(err_buf, err_buf_size, "libewf_handle_get_format failed", &ewf_err);
+        rc = classify_libewf_errno(saved_errno);
         goto cleanup;
     }
+    errno = 0;
     if (libewf_handle_get_compression_values(handle, &comp_level, &comp_flags, &ewf_err) != 1) {
+        int saved_errno = errno;
         set_libewf_err(err_buf, err_buf_size, "libewf_handle_get_compression_values failed", &ewf_err);
+        rc = classify_libewf_errno(saved_errno);
         goto cleanup;
     }
 
@@ -964,6 +1137,7 @@ VESTARA_EWF_EXPORT int vestara_ewf_reader_stream_logical(
     out_meta->compression_level = (int32_t)comp_level;
     out_meta->compression_flags = (uint32_t)comp_flags;
 
+    errno = 0;
     int md5_rc = libewf_handle_get_md5_hash(handle, out_meta->md5_raw, sizeof(out_meta->md5_raw), &ewf_err);
     if (md5_rc == 1) {
         out_meta->has_md5 = 1U;
@@ -971,10 +1145,13 @@ VESTARA_EWF_EXPORT int vestara_ewf_reader_stream_logical(
         out_meta->has_md5 = 0U;
         memset(out_meta->md5_raw, 0, sizeof(out_meta->md5_raw));
     } else {
+        int saved_errno = errno;
         set_libewf_err(err_buf, err_buf_size, "libewf_handle_get_md5_hash failed", &ewf_err);
+        rc = classify_libewf_errno(saved_errno);
         goto cleanup;
     }
 
+    errno = 0;
     int sha1_rc = libewf_handle_get_sha1_hash(handle, out_meta->sha1_raw, sizeof(out_meta->sha1_raw), &ewf_err);
     if (sha1_rc == 1) {
         out_meta->has_sha1 = 1U;
@@ -982,40 +1159,66 @@ VESTARA_EWF_EXPORT int vestara_ewf_reader_stream_logical(
         out_meta->has_sha1 = 0U;
         memset(out_meta->sha1_raw, 0, sizeof(out_meta->sha1_raw));
     } else {
+        int saved_errno = errno;
         set_libewf_err(err_buf, err_buf_size, "libewf_handle_get_sha1_hash failed", &ewf_err);
+        rc = classify_libewf_errno(saved_errno);
         goto cleanup;
     }
 
-    if (
-        get_optional_header(handle, "case_number", out_meta->case_number, sizeof(out_meta->case_number), err_buf, err_buf_size) != 0 ||
-        get_optional_header(handle, "description", out_meta->description, sizeof(out_meta->description), err_buf, err_buf_size) != 0 ||
-        get_optional_header(handle, "examiner_name", out_meta->examiner_name, sizeof(out_meta->examiner_name), err_buf, err_buf_size) != 0 ||
-        get_optional_header(handle, "evidence_number", out_meta->evidence_number, sizeof(out_meta->evidence_number), err_buf, err_buf_size) != 0 ||
-        get_optional_header(handle, "notes", out_meta->notes, sizeof(out_meta->notes), err_buf, err_buf_size) != 0 ||
-        get_optional_header(handle, "acquiry_date", out_meta->acquiry_date, sizeof(out_meta->acquiry_date), err_buf, err_buf_size) != 0 ||
-        get_optional_header(handle, "system_date", out_meta->system_date, sizeof(out_meta->system_date), err_buf, err_buf_size) != 0 ||
-        get_optional_header(handle, "acquiry_operating_system", out_meta->acquiry_operating_system, sizeof(out_meta->acquiry_operating_system), err_buf, err_buf_size) != 0 ||
-        get_optional_header(handle, "acquiry_software_version", out_meta->acquiry_software_version, sizeof(out_meta->acquiry_software_version), err_buf, err_buf_size) != 0 ||
-        get_optional_header(handle, "model", out_meta->model, sizeof(out_meta->model), err_buf, err_buf_size) != 0 ||
-        get_optional_header(handle, "serial_number", out_meta->serial_number, sizeof(out_meta->serial_number), err_buf, err_buf_size) != 0
-    ) {
-        goto cleanup;
+    struct {
+        const char *name;
+        char *buf;
+        size_t size;
+    } optional_headers[] = {
+        { "case_number", out_meta->case_number, sizeof(out_meta->case_number) },
+        { "description", out_meta->description, sizeof(out_meta->description) },
+        { "examiner_name", out_meta->examiner_name, sizeof(out_meta->examiner_name) },
+        { "evidence_number", out_meta->evidence_number, sizeof(out_meta->evidence_number) },
+        { "notes", out_meta->notes, sizeof(out_meta->notes) },
+        { "acquiry_date", out_meta->acquiry_date, sizeof(out_meta->acquiry_date) },
+        { "system_date", out_meta->system_date, sizeof(out_meta->system_date) },
+        { "acquiry_operating_system", out_meta->acquiry_operating_system, sizeof(out_meta->acquiry_operating_system) },
+        { "acquiry_software_version", out_meta->acquiry_software_version, sizeof(out_meta->acquiry_software_version) },
+        { "model", out_meta->model, sizeof(out_meta->model) },
+        { "serial_number", out_meta->serial_number, sizeof(out_meta->serial_number) },
+    };
+    for (size_t i = 0U; i < (sizeof(optional_headers) / sizeof(optional_headers[0])); ++i) {
+        int hdr_rc = get_optional_header(
+            handle,
+            optional_headers[i].name,
+            optional_headers[i].buf,
+            optional_headers[i].size,
+            err_buf,
+            err_buf_size
+        );
+        if (hdr_rc != VESTARA_EWF_RC_OK) {
+            rc = hdr_rc;
+            goto cleanup;
+        }
     }
 
     uint32_t num_errors = 0U;
+    errno = 0;
     if (libewf_handle_get_number_of_acquiry_errors(handle, &num_errors, &ewf_err) != 1) {
+        int saved_errno = errno;
         set_libewf_err(
             err_buf,
             err_buf_size,
             "libewf_handle_get_number_of_acquiry_errors failed",
             &ewf_err
         );
+        rc = classify_libewf_errno(saved_errno);
         goto cleanup;
     }
     out_meta->error_range_count = num_errors;
 
     if (num_errors > 0U) {
-        if (out_error_ranges == NULL || (size_t)num_errors > max_error_ranges_out) {
+        if (out_error_ranges == NULL) {
+            set_err(err_buf, err_buf_size, "out_error_ranges must not be NULL when acquiry errors exist");
+            rc = VESTARA_EWF_RC_ERR_INVALID_ARG;
+            goto cleanup;
+        }
+        if ((size_t)num_errors > max_error_ranges_out) {
             set_err(
                 err_buf,
                 err_buf_size,
@@ -1023,18 +1226,22 @@ VESTARA_EWF_EXPORT int vestara_ewf_reader_stream_logical(
                 num_errors,
                 max_error_ranges_out
             );
+            rc = VESTARA_EWF_RC_ERR_CAPACITY;
             goto cleanup;
         }
         for (uint32_t i = 0U; i < num_errors; ++i) {
             uint64_t start_sec = 0ULL;
             uint64_t count_sec = 0ULL;
+            errno = 0;
             if (libewf_handle_get_acquiry_error(handle, i, &start_sec, &count_sec, &ewf_err) != 1) {
+                int saved_errno = errno;
                 set_libewf_err(
                     err_buf,
                     err_buf_size,
                     "libewf_handle_get_acquiry_error failed",
                     &ewf_err
                 );
+                rc = classify_libewf_errno(saved_errno);
                 goto cleanup;
             }
             out_error_ranges[i].start_sector = start_sec;
@@ -1046,72 +1253,52 @@ VESTARA_EWF_EXPORT int vestara_ewf_reader_stream_logical(
     read_buf = (uint8_t *)malloc(read_chunk_bytes);
     if (read_buf == NULL) {
         set_err(err_buf, err_buf_size, "out of memory allocating read buffer");
+        rc = VESTARA_EWF_RC_ERR_OOM;
         goto cleanup;
     }
 
     uint64_t total_read = 0ULL;
-    while (true) {
-        ssize_t n = libewf_handle_read_buffer(handle, read_buf, read_chunk_bytes, &ewf_err);
-        if (n < 0) {
-            set_libewf_err(err_buf, err_buf_size, "libewf_handle_read_buffer failed", &ewf_err);
-            goto cleanup;
-        }
-        if (n == 0) {
-            break;
-        }
-        size_t chunk_len = (size_t)n;
-        if ((uint64_t)chunk_len > (UINT64_MAX - total_read)) {
-            set_err(err_buf, err_buf_size, "read byte counter overflow");
-            goto cleanup;
-        }
-        total_read += (uint64_t)chunk_len;
-        if (total_read > (uint64_t)media_size) {
-            set_err(
-                err_buf,
-                err_buf_size,
-                "read stream (%" PRIu64 ") exceeded declared media_size (%" PRIu64 ")",
-                total_read,
-                (uint64_t)media_size
-            );
-            goto cleanup;
-        }
-        if (chunk_cb != NULL) {
-            int cb_rc = chunk_cb(read_buf, chunk_len, user_ctx);
-            if (cb_rc != 0) {
-                set_err(err_buf, err_buf_size, "reader chunk callback aborted with code %d", cb_rc);
-                goto cleanup;
-            }
-        }
-    }
-
-    /* WS1-T8c defense: never accept a short read or partial segment set. */
-    if (total_read != (uint64_t)media_size) {
-        set_err(
-            err_buf,
-            err_buf_size,
-            "logical bytes read (%" PRIu64 ") != declared media_size (%" PRIu64 "): incomplete or truncated E01 segment set",
-            total_read,
-            (uint64_t)media_size
-        );
+    vestara_libewf_read_ctx_t read_ctx = { .handle = handle };
+    int loop_rc = stream_logical_read_loop(
+        libewf_read_chunk_adapter,
+        &read_ctx,
+        read_buf,
+        read_chunk_bytes,
+        (uint64_t)media_size,
+        chunk_cb,
+        user_ctx,
+        &total_read,
+        err_buf,
+        err_buf_size
+    );
+    if (loop_rc != VESTARA_EWF_RC_OK) {
+        rc = loop_rc;
         goto cleanup;
     }
     out_meta->total_bytes_read = total_read;
 
     /* libewf_handle_close() returns 0 on success and -1 on error. */
+    errno = 0;
     int close_rc = libewf_handle_close(handle, &ewf_err);
     handle_open = false;
     if (close_rc != 0) {
+        int saved_errno = errno;
         set_libewf_err(err_buf, err_buf_size, "libewf_handle_close(READ) failed", &ewf_err);
+        rc = (saved_errno == ENOMEM) ? VESTARA_EWF_RC_ERR_OOM : VESTARA_EWF_RC_ERR_IO_OR_OS;
         goto cleanup;
     }
+    errno = 0;
     if (libewf_handle_free(&handle, &ewf_err) != 1) {
+        int saved_errno = errno;
         set_libewf_err(err_buf, err_buf_size, "libewf_handle_free(READ) failed", &ewf_err);
+        rc = (saved_errno == ENOMEM) ? VESTARA_EWF_RC_ERR_OOM : VESTARA_EWF_RC_ERR_IO_OR_OS;
         goto cleanup;
     }
 
-    rc = 0;
+    rc = VESTARA_EWF_RC_OK;
 
 cleanup:
+    /* Preserve original failure rc unconditionally; cleanup errors must never overwrite rc. */
     if (read_buf != NULL) {
         free(read_buf);
     }

@@ -13,7 +13,7 @@ from vestara import __version__
 from vestara.case.db import CaseWorkspace
 from vestara.common.ed25519 import TrustedKeyStore
 from vestara.correlation.engine import CorrelationEngine
-from vestara.dashboard.server import create_dashboard_server
+from vestara.dashboard.server import create_dashboard_server, create_workstation_server
 from vestara.diagnostics.doctor import run_system_diagnostics
 from vestara.evidence.commit_recovery import (
     InconsistentRecoveryStateError,
@@ -21,6 +21,7 @@ from vestara.evidence.commit_recovery import (
     recover_interrupted_acquisitions,
 )
 from vestara.evidence.custody import CustodyChain
+from vestara.evidence.durability import CaseLockError, UnsafeEvidencePathError
 from vestara.evidence.e01_acquire import (
     AcquisitionNotCommittedError,
     DEFAULT_SEGMENT_BYTES,
@@ -40,7 +41,11 @@ from vestara.evidence.protection import (
     check_device_protection,
     designate_device_protected,
 )
-from vestara.evidence.verify import acquire_into_case, verify_evidence_image
+from vestara.evidence.verify import (
+    RawAcquisitionInputError,
+    acquire_into_case,
+    verify_evidence_image,
+)
 from vestara.orchestrator.collectors.live_ssh.collector import LiveSshCollector
 from vestara.orchestrator.playbook import load_playbook
 from vestara.orchestrator.runner import PlaybookRunner
@@ -293,6 +298,16 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         help="[E01 only] Expected 64-hex SHA-256 of vestara_ewf_sandbox_launcher",
     )
+    ev_ver.add_argument(
+        "--read-only",
+        action="store_true",
+        help="Verify strictly read-only using public keys without mutating SQLite/custody or requiring private key",
+    )
+    ev_ver.add_argument(
+        "--allow-untrusted-key",
+        action="store_true",
+        help="[Raw only] Allow verification when signer key is not in TrustedKeyStore (never marks authenticated_custody)",
+    )
 
     # ---- vestara custody ----------------------------------------------------
     cust_p = sub.add_parser("custody", help="Chain-of-custody journal verification")
@@ -307,6 +322,11 @@ def build_parser() -> argparse.ArgumentParser:
         "--trusted-pubkey",
         default=None,
         help="Optional path to a trusted .ed25519.pub file or 64-char hex public key",
+    )
+    cust_ver.add_argument(
+        "--allow-untrusted-key",
+        action="store_true",
+        help="Return exit 0 for cryptographically self-consistent journals signed by an untrusted key",
     )
 
     # ---- vestara manifest ---------------------------------------------------
@@ -329,6 +349,11 @@ def build_parser() -> argparse.ArgumentParser:
         "--trusted-pubkey",
         default=None,
         help="Optional path to a trusted .ed25519.pub file or 64-char hex public key",
+    )
+    man_ver.add_argument(
+        "--allow-untrusted-key",
+        action="store_true",
+        help="Return exit 0 for cryptographically self-consistent manifests signed by an untrusted key",
     )
 
     # ---- vestara trust ------------------------------------------------------
@@ -386,13 +411,59 @@ def build_parser() -> argparse.ArgumentParser:
     rep_p.add_argument("output_dir", help="Destination directory for report.html and manifest.json")
     rep_p.add_argument("--actor", default="", help="Actor name (defaults to case examiner)")
 
-    # ---- vestara dashboard --------------------------------------------------
+    # ---- vestara dashboard / workstation ------------------------------------
     dash_p = sub.add_parser(
         "dashboard",
-        help="Launch the local-only (127.0.0.1) DFIR web dashboard",
+        help="Launch the local-only (127.0.0.1) VESTARA Forensic Workstation GUI",
     )
-    dash_p.add_argument("case_dir", help="Path to the case directory")
+    dash_p.add_argument(
+        "case_dir",
+        nargs="?",
+        default=None,
+        help="Optional path to an initial case directory",
+    )
+    dash_p.add_argument(
+        "--cases-root",
+        default=None,
+        help="Directory to scan for VESTARA case workspaces (e.g. /cases)",
+    )
     dash_p.add_argument("--port", type=int, default=8484, help="Local port (default: 8484)")
+    dash_p.add_argument(
+        "--read-only",
+        action="store_true",
+        help="Start workstation in strict read-only peer verification mode (blocks mutating POST actions)",
+    )
+    dash_p.add_argument(
+        "--open-browser",
+        action="store_true",
+        help="Attempt to open the local workstation URL in the default browser",
+    )
+
+    ws_p = sub.add_parser(
+        "workstation",
+        help="Launch the local-only (127.0.0.1) VESTARA Forensic Workstation GUI",
+    )
+    ws_p.add_argument(
+        "--case-dir",
+        default=None,
+        help="Optional path to an initial case directory",
+    )
+    ws_p.add_argument(
+        "--cases-root",
+        default=None,
+        help="Directory to scan for VESTARA case workspaces (e.g. /cases)",
+    )
+    ws_p.add_argument("--port", type=int, default=8484, help="Local port (default: 8484)")
+    ws_p.add_argument(
+        "--read-only",
+        action="store_true",
+        help="Start workstation in strict read-only peer verification mode (blocks mutating POST actions)",
+    )
+    ws_p.add_argument(
+        "--open-browser",
+        action="store_true",
+        help="Attempt to open the local workstation URL in the default browser",
+    )
 
     # ---- vestara doctor -----------------------------------------------------
     doc_p = sub.add_parser(
@@ -483,8 +554,8 @@ def main(argv: list[str] | None = None) -> int:
                 ws = CaseWorkspace(args.case_dir)
                 _print_json(
                     {
-                        "case": ws.load_metadata().to_dict(),
-                        "evidence_items": [e.to_dict() for e in ws.list_evidence()],
+                        "case": ws.load_metadata(read_only=True).to_dict(),
+                        "evidence_items": [e.to_dict() for e in ws.list_evidence(read_only=True)],
                     }
                 )
                 return 0
@@ -583,15 +654,22 @@ def main(argv: list[str] | None = None) -> int:
                         return 2
                     ws = CaseWorkspace(args.case_dir)
                     actor = args.actor or ws.load_metadata().examiner
-                    rec = acquire_into_case(
-                        workspace=ws,
-                        source_path=args.source,
-                        evidence_id=args.evidence_id,
-                        label=args.label,
-                        actor=actor,
-                        require_block_protection=args.require_block_protection,
-                        sysfs_root=Path(args.sysfs_root),
-                    )
+                    try:
+                        rec = acquire_into_case(
+                            workspace=ws,
+                            source_path=args.source,
+                            evidence_id=args.evidence_id,
+                            label=args.label,
+                            actor=actor,
+                            require_block_protection=args.require_block_protection,
+                            sysfs_root=Path(args.sysfs_root),
+                        )
+                    except (UnsafeEvidencePathError, RawAcquisitionInputError) as exc:
+                        print(f"ARGUMENT ERROR: {exc}", file=sys.stderr)
+                        return 2
+                    except CaseLockError as exc:
+                        print(f"CASE LOCKED: {exc}", file=sys.stderr)
+                        return 1
                     _print_json(rec.to_dict())
                     return 0
 
@@ -670,7 +748,7 @@ def main(argv: list[str] | None = None) -> int:
                 return 0
             if args.ev_cmd == "verify":
                 ws = CaseWorkspace(args.case_dir)
-                actor = args.actor or ws.load_metadata().examiner
+                actor = args.actor or ws.load_metadata(read_only=args.read_only).examiner
                 try:
                     report = verify_evidence_image(
                         workspace=ws,
@@ -683,22 +761,31 @@ def main(argv: list[str] | None = None) -> int:
                         expected_launcher_sha256=args.expected_launcher_sha256,
                         expected_shim_sha256=args.expected_shim_sha256,
                         verify_scratch_dir=args.verify_scratch_dir,
+                        read_only=args.read_only,
+                        allow_untrusted_key=args.allow_untrusted_key,
                     )
-                except ValueError as exc:
+                except (UnsafeEvidencePathError, RawAcquisitionInputError) as exc:
                     print(f"ARGUMENT ERROR: {exc}", file=sys.stderr)
                     return 2
+                except CaseLockError as exc:
+                    print(f"CASE LOCKED: {exc}", file=sys.stderr)
+                    return 1
                 _print_json(report.to_dict())
                 if isinstance(report, E01VerificationReport):
                     return report.exit_code
+                if report.verification_status == "CUSTODY_TRUST_FAILURE":
+                    return 4
                 return 0 if report.passed else 3
 
         if args.command == "custody":
             if args.cust_cmd == "verify":
                 ws = CaseWorkspace(args.case_dir)
-                with ws.connect(auto_migrate=False) as conn:
+                with ws.connect_readonly() as conn:
                     res = CustodyChain(conn).verify_chain(trusted_pubkey=args.trusted_pubkey)
                 _print_json(res.to_dict())
-                return 0 if res.valid else 4
+                if res.valid and (res.trusted_signer or args.allow_untrusted_key):
+                    return 0
+                return 4
 
         if args.command == "manifest":
             if args.man_cmd == "export":
@@ -717,7 +804,9 @@ def main(argv: list[str] | None = None) -> int:
                     args.manifest_path, trusted_pubkey=args.trusted_pubkey
                 )
                 _print_json(res.to_dict())
-                return 0 if res.valid else 5
+                if res.valid and (res.trusted_signer or args.allow_untrusted_key):
+                    return 0
+                return 5
 
         if args.command == "trust":
             store = TrustedKeyStore()
@@ -790,9 +879,28 @@ def main(argv: list[str] | None = None) -> int:
             )
             return 0
 
-        if args.command == "dashboard":
-            srv = create_dashboard_server(args.case_dir, host="127.0.0.1", port=args.port)
-            print(f"VESTARA local dashboard listening on http://127.0.0.1:{args.port}")
+        if args.command in ("dashboard", "workstation"):
+            srv = create_workstation_server(
+                case_dir=args.case_dir,
+                cases_root=args.cases_root,
+                host="127.0.0.1",
+                port=args.port,
+                read_only=bool(args.read_only),
+            )
+            bound_port = srv.server_address[1]
+            base_url = f"http://127.0.0.1:{bound_port}/"
+            mode_note = " [READ-ONLY PEER MODE]" if args.read_only else ""
+            print(f"VESTARA Forensic Workstation listening on {base_url}{mode_note}")
+            print(
+                f"Session authentication token (enter in login prompt or Authorization: Bearer): "
+                f"{srv.vestara_state.auth_token}"
+            )
+            if srv.vestara_state.auth_token_file is not None:
+                print(f"Session token file (0600): {srv.vestara_state.auth_token_file}")
+            if args.open_browser:
+                import webbrowser
+
+                webbrowser.open(base_url)
             try:
                 srv.serve_forever()
             except KeyboardInterrupt:

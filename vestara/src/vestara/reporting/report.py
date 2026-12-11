@@ -20,14 +20,14 @@ def _esc(val: Any) -> str:
 
 
 def build_case_summary_dict(workspace: CaseWorkspace) -> dict[str, Any]:
-    """Assemble the complete case state into a canonical dictionary."""
-    meta = workspace.load_metadata()
-    evidence = [e.to_dict() for e in workspace.list_evidence()]
+    """Assemble the complete case state into a canonical dictionary strictly read-only."""
+    meta = workspace.load_metadata(read_only=True)
+    evidence = [e.to_dict() for e in workspace.list_evidence(read_only=True)]
     engine = CorrelationEngine(workspace)
     timeline = [t.to_dict() for t in engine.load_timeline()]
     findings = [f.to_dict() for f in engine.load_findings()]
 
-    with workspace.connect() as conn:
+    with workspace.connect_readonly() as conn:
         art_rows = conn.execute(
             "SELECT * FROM artifacts ORDER BY collected_at ASC, artifact_id ASC"
         ).fetchall()
