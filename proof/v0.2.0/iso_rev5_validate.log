@@ -1,0 +1,99 @@
+======================================================================
+VESTARA OS v0.2.0 REV5 REBUILT ISO — COMPREHENSIVE BOOTED VALIDATION
+======================================================================
+Linux vestara 6.12.117-vestara #1vestara1 SMP PREEMPT_DYNAMIC Sat Dec  5 07:27:11 EST 2026 x86_64 GNU/Linux
+BOOT_IMAGE=/live/vmlinuz boot=live components hostname=vestara username=investigator noautologin noswap ro module.sig_enforce=1 lockdown=integrity initrd=/live/initrd.img
+linux-image-6.12.117-vestara 6.12.117-1vestara1
+openssh-client 1:10.0p1-7+deb13u4
+openssh-server 
+vestara-tools 0.2.0-1
+--- LISTENING SOCKETS AT BOOT ---
+Netid State  Recv-Q Send-Q                         Local Address:Port Peer Address:PortProcess                         
+udp   UNCONN 0      0                                  10.0.2.15:68        0.0.0.0:*    users:(("dhcpcd",pid=934,fd=3))
+udp   UNCONN 0      0      [fd17:625c:f037:2:a6cf:7f17:577:1635]:546          [::]:*    users:(("dhcpcd",pid=912,fd=3))
+udp   UNCONN 0      0         [fe80::6e9c:2ea5:d972:7128]%enp0s3:546          [::]:*    users:(("dhcpcd",pid=812,fd=3))
+--- 1. DOCTOR & PRODUCTION CRYPTO BACKEND ---
+{
+  "kernel_release": "6.12.117-vestara",
+  "is_vestara_kernel": true,
+  "e01_runtime_ready": true,
+  "udev_guard_policy": "UDISKS_AUTOMOUNT_SUPPRESSION_ONLY",
+  "kernel_autoprotect_enabled": null,
+  "native_artifacts_status": null
+}
+ISO_PROD_CRYPTO=PASS
+--- 2. SOURCE-TO-ISO SHA-256 INVENTORY ---
+ISO_HASH_INVENTORY_WRITTEN python_files=95 native=2 extra=3
+--- 3. DISPOSABLE /cases + F2 KERNEL PROTECTION + E01 & RAW E2E ---
+CASES_DEV=/dev/sdb EVID_DEV=/dev/sdc
+{
+  "device_name": "sdc",
+  "device_ro": true,
+  "disk_ro": true,
+  "kernel_evidence_locked": true,
+  "parent_disk": "sdc",
+  "protection_state": "KERNEL_EVIDENCE_LOCKED_RO",
+  "sysfs_path": "/sys/block/sdc"
+}
+SYSFS_PROTECTED=1 SYSFS_RO=1
+dd: error writing '/dev/sdc': Operation not permitted
+1+0 records in
+0+0 records out
+0 bytes copied, 0.0323389 s, 0.0 kB/s
+F2_DD_WRITE_RC=1
+{
+  "case": {
+    "case_id": "CASE-REV5-001",
+    "created_at": "2026-12-10T17:01:40.094297Z",
+    "description": "",
+    "examiner": "Rev5 Examiner",
+    "key_id": "88fa4fa111f3daa1",
+    "public_key_hex": "445a0f2e528a45e9d405209557028d6f5df96fb96cfc0a8d98f044ae2193e320",
+    "signing_key_fingerprint": "88fa4fa111f3daa19f29908806f88e293e34828a1aa211af53d5f47353c5d577",
+    "title": "Rev5 Rebuilt ISO E2E"
+  },
+  "case_dir": "/cases/CASE-REV5-001",
+  "signing_key_id": "88fa4fa111f3daa1",
+  "status": "initialised"
+}
+700 /cases/.vestara-keys
+stat: cannot statx '/cases/.vestara-keys/*.ed25519.key': No such file or directory
+{
+  "added_at": "2026-12-10T17:01:40.899376Z",
+  "fingerprint_sha256": "88fa4fa111f3daa19f29908806f88e293e34828a1aa211af53d5f47353c5d577",
+  "key_id": "88fa4fa111f3daa1",
+  "label": "Rev5 Key",
+  "public_key_hex": "445a0f2e528a45e9d405209557028d6f5df96fb96cfc0a8d98f044ae2193e320",
+  "status": "TRUSTED"
+}
+ACQ_E01_RC=0
+{
+  "outcome": "VERIFIED_OK",
+  "exit_code": 0,
+  "isolation_mode": "PRIVILEGED_MODE1_MECHANISM_B",
+  "passed": true,
+  "audit_persistence": "CONFIRMED_COMMITTED"
+}
+ACQ_RAW_RC=0
+--- 4. LIVE ISO F8 CHECK: READ-ONLY 0555 DIR + WAL SIDECAR FAIL-CLOSED ---
+0|0|0
+{
+  "passed": true,
+  "authenticated_custody": true,
+  "custody_mutated": false,
+  "audit_persistence": "READ_ONLY_SKIPPED"
+}
+F8_555_RO_VERIFY_RC=0
+F8_555_DB_UNCHANGED=YES
+F8_WAL_555_FAIL_CLOSED=PASS: Refusing immutable=1 read-only fallback for /tmp/ro_rev5_case/case.sqlite: SQLite sidecar file(s) present (case.sqlite-wal); a consistent read-only snapshot cannot be guaranteed without WAL/journal access (original error: unable to open database file)
+--- 5. LIVE ISO F9 CHECK: ATOMIC EXCLUSIVE PRIVATE KEY WRITE ---
+F9_ISO_ATOMIC_EXCLUSIVE=PASS
+--- 6. LIVE ISO F6 CHECK: PARENT-SIGKILL AGAINST INSTALLED LAUNCHER ---
+F6_ISO_LIVE_PARENT_SIGKILL=PASS elapsed_ms=2.10 worker_pid=1287
+--- 7. LIVE ISO REV5 WORKSTATION AUTH, URL REJECTION, CASES-ROOT & ROOT-VS-NOBODY ---
+ISO_REV5_CASES_ROOT_REJECT_OUTSIDE=PASS
+ISO_REV5_FINITE_TIMEOUT_CHECK=PASS
+ISO_REV5_URL_TOKEN_REJECT_400=PASS
+ISO_REV5_POST_LOGIN_COOKIE_CSRF=PASS
+ISO_REV5_ROOT_BLOCKS_UID_65534=PASS: 403 {"error":"Forbidden: local OS user uid=65534 is not authorized to access this VESTARA workstation instance"}
+ISO_REV5_VALIDATE_COMPLETE=PASS
