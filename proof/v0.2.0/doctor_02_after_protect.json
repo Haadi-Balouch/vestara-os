@@ -1,0 +1,151 @@
+{
+  "block_devices": [
+    {
+      "dev_path": "/dev/sda",
+      "is_live_system_disk": false,
+      "model": "VBOX HARDDISK",
+      "mountpoints": [],
+      "name": "sda",
+      "partitions": [],
+      "removable": false,
+      "ro": false,
+      "serial": "",
+      "size_bytes": 4380438528,
+      "vendor": "ATA",
+      "vestara_protected": false
+    },
+    {
+      "dev_path": "/dev/sdb",
+      "is_live_system_disk": false,
+      "model": "VBOX HARDDISK",
+      "mountpoints": [],
+      "name": "sdb",
+      "partitions": [],
+      "removable": false,
+      "ro": true,
+      "serial": "",
+      "size_bytes": 33554432,
+      "vendor": "ATA",
+      "vestara_protected": true
+    },
+    {
+      "dev_path": "/dev/sr0",
+      "is_live_system_disk": true,
+      "model": "CD-ROM",
+      "mountpoints": [
+        "/run/live/medium"
+      ],
+      "name": "sr0",
+      "partitions": [],
+      "removable": true,
+      "ro": true,
+      "serial": "",
+      "size_bytes": 373293056,
+      "vendor": "VBOX",
+      "vestara_protected": false
+    }
+  ],
+  "e01_runtime_ready": true,
+  "ewf_tools": {
+    "dmsetup": {
+      "found": true,
+      "is_symlink": false,
+      "path": "/usr/sbin/dmsetup",
+      "resolved_path": "/usr/sbin/dmsetup",
+      "symlink_target": null
+    },
+    "ewfinfo": {
+      "found": true,
+      "is_symlink": false,
+      "path": "/usr/bin/ewfinfo",
+      "resolved_path": "/usr/bin/ewfinfo",
+      "symlink_target": null
+    },
+    "ewfmount": {
+      "found": true,
+      "is_symlink": false,
+      "path": "/usr/bin/ewfmount",
+      "resolved_path": "/usr/bin/ewfmount",
+      "symlink_target": null
+    },
+    "ewfverify": {
+      "found": true,
+      "is_symlink": false,
+      "path": "/usr/bin/ewfverify",
+      "resolved_path": "/usr/bin/ewfverify",
+      "symlink_target": null
+    },
+    "fusermount": {
+      "found": true,
+      "is_symlink": true,
+      "path": "/usr/bin/fusermount",
+      "resolved_path": "/usr/bin/fusermount3",
+      "symlink_target": "fusermount3"
+    },
+    "fusermount3": {
+      "found": true,
+      "is_symlink": false,
+      "path": "/usr/bin/fusermount3",
+      "resolved_path": "/usr/bin/fusermount3",
+      "symlink_target": null
+    }
+  },
+  "free_space_tmp_bytes": 1037217792,
+  "healthy": true,
+  "is_vestara_kernel": true,
+  "kernel_autoprotect_enabled": null,
+  "kernel_lockdown_mode": "integrity",
+  "kernel_module_sig_enforced": true,
+  "kernel_protection_sysfs_present": true,
+  "kernel_release": "6.12.117-vestara",
+  "key_store_dir": "/root/.config/vestara/keys",
+  "legacy_shadow_paths": [],
+  "native_launcher_status": {
+    "elf_magic_ok": true,
+    "exists": true,
+    "expected_sha256": "2cb68302080bba0bad468b8e9bf20ad3d08d69a40d5778cf43a55e95d4f1ba6f",
+    "is_regular_file": true,
+    "is_symlink": false,
+    "issues": [],
+    "manifest_sha256_match": true,
+    "mode": "0o555",
+    "non_writable": true,
+    "ok": true,
+    "path": "/usr/lib/vestara/vestara_ewf_sandbox_launcher",
+    "root_owned": true,
+    "sha256": "2cb68302080bba0bad468b8e9bf20ad3d08d69a40d5778cf43a55e95d4f1ba6f",
+    "uid": 0
+  },
+  "native_manifest_error": null,
+  "native_manifest_libewf2_version": "20140816-1+b1",
+  "native_manifest_path": "/usr/share/vestara/native-artifacts.json",
+  "native_manifest_present": true,
+  "native_manifest_trust_qualification": "INTEGRITY_REFERENCE_NOT_INDEPENDENT_TRUST_ANCHOR",
+  "native_manifest_valid": true,
+  "native_shim_status": {
+    "elf_magic_ok": true,
+    "exists": true,
+    "expected_sha256": "ffbcd399d2eee5735f461c8e9c37de71133496356fca17626d97efc7c21c8328",
+    "is_regular_file": true,
+    "is_symlink": false,
+    "issues": [],
+    "manifest_sha256_match": true,
+    "mode": "0o555",
+    "non_writable": true,
+    "ok": true,
+    "path": "/usr/lib/vestara/libvestara_ewf_shim.so",
+    "root_owned": true,
+    "sha256": "ffbcd399d2eee5735f461c8e9c37de71133496356fca17626d97efc7c21c8328",
+    "uid": 0
+  },
+  "production_crypto_available": true,
+  "python_src_isolated_ok": true,
+  "python_src_issues": [],
+  "python_src_root": "/usr/share/vestara/python",
+  "swap_disabled": true,
+  "timestamp": "2026-12-11T20:05:24.230243Z",
+  "trusted_keys_count": 0,
+  "udev_guard_policy": "UDISKS_AUTOMOUNT_SUPPRESSION_ONLY",
+  "udev_guard_rules_present": true,
+  "warnings": []
+}

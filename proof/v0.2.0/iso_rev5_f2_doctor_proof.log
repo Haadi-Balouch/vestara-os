@@ -1,0 +1,71 @@
+======================================================================
+VESTARA OS v0.2.0 REV5 ISO — CONSECUTIVE SINGLE-BOOT F2 + DOCTOR PROOF
+======================================================================
+Linux vestara 6.12.117-vestara #1vestara1 SMP PREEMPT_DYNAMIC Sat Dec  5 07:27:11 EST 2026 x86_64 GNU/Linux
+BOOT_IMAGE=/live/vmlinuz boot=live components hostname=vestara username=investigator noautologin noswap ro module.sig_enforce=1 lockdown=integrity initrd=/live/initrd.img
+EVID_DEV=/dev/sdb EVID_NAME=sdb
+--- STEP 1: vestara doctor BEFORE enabling F2 protection ---
+{
+  "timestamp": "2026-12-11T20:05:23.017893Z",
+  "healthy": true,
+  "kernel_release": "6.12.117-vestara",
+  "kernel_autoprotect_enabled": null,
+  "target_device": {
+    "dev_path": "/dev/sdb",
+    "ro": false,
+    "vestara_protected": false
+  }
+}
+--- STEP 2: Enable F2 kernel protection on /dev/sdb ---
+{
+  "device_name": "sdb",
+  "device_ro": true,
+  "disk_ro": true,
+  "kernel_evidence_locked": true,
+  "parent_disk": "sdb",
+  "protection_state": "KERNEL_EVIDENCE_LOCKED_RO",
+  "sysfs_path": "/sys/block/sdb"
+}
+SYSFS_AFTER_PROTECT: vestara_protected=1 ro=1
+dd: error writing '/dev/sdb': Operation not permitted
+1+0 records in
+0+0 records out
+0 bytes copied, 0.00171326 s, 0.0 kB/s
+DD_WRITE_AFTER_PROTECT_RC=1
+--- STEP 3: vestara doctor IMMEDIATELY AFTER enabling F2 protection ---
+{
+  "timestamp": "2026-12-11T20:05:24.230243Z",
+  "healthy": true,
+  "kernel_release": "6.12.117-vestara",
+  "kernel_autoprotect_enabled": null,
+  "target_device": {
+    "dev_path": "/dev/sdb",
+    "ro": true,
+    "vestara_protected": true
+  }
+}
+--- STEP 4: Attempt to release/clear F2 protection (verify irreversible latch until reboot) ---
+sh: 1: echo: echo: I/O error
+RELEASE_SYSFS_PROTECTED_RC=1
+blockdev: ioctl error on BLKROSET: Operation not permitted
+RELEASE_BLOCKDEV_SETRW_RC=1
+sh: 1: cannot create /sys/block/sdb/ro: Permission denied
+RELEASE_SYSFS_RO_RC=2
+dd: error writing '/dev/sdb': Operation not permitted
+1+0 records in
+0+0 records out
+0 bytes copied, 0.0267201 s, 0.0 kB/s
+DD_WRITE_AFTER_RELEASE_ATTEMPT_RC=1
+--- STEP 5: vestara doctor AFTER attempted release (verify latch holds) ---
+{
+  "timestamp": "2026-12-11T20:05:24.970633Z",
+  "healthy": true,
+  "kernel_release": "6.12.117-vestara",
+  "kernel_autoprotect_enabled": null,
+  "target_device": {
+    "dev_path": "/dev/sdb",
+    "ro": true,
+    "vestara_protected": true
+  }
+}
+F2_DOCTOR_CONSECUTIVE_PROOF=PASS

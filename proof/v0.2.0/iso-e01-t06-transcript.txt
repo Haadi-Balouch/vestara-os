@@ -1,0 +1,516 @@
+========================================================================
+VESTARA OS v0.2.0 — Booted Live ISO Verification (P5-ISO-2..P5-ISO-7)
+Date (UTC): 2026-11-29T07:43:21Z
+========================================================================
+--- Disposable /cases mount verification (findmnt) ---
+/cases /dev/sda ext4 rw,relatime
+
+=== [P5-ISO-2] Successful ISO Boot & Kernel Security Posture ===
+Linux vestara 6.12.117-vestara #1vestara1 SMP PREEMPT_DYNAMIC Tue Nov 17 12:24:30 EST 2026 x86_64 GNU/Linux
+cmdline: BOOT_IMAGE=/live/vmlinuz boot=live components hostname=vestara username=investigator noautologin noswap ro module.sig_enforce=1 lockdown=integrity initrd=/live/initrd.img
+swaps:
+Filename				Type		Size		Used		Priority
+sig_enforce: Y
+lockdown   : none [integrity] confidentiality
+--- Live user-setup / investigator / root-lock validation ---
+user-setup: install ok installed (1.107)
+-rw-r--r-- 1 root root 0 Nov 29 07:30 /var/lib/live/config/sudo
+-rw-r--r-- 1 root root 0 Nov 29 07:30 /var/lib/live/config/user-setup
+investigator:x:1000:1000:Debian Live user,,,:/home/investigator:/bin/bash
+uid=1000(investigator) gid=1000(investigator) groups=1000(investigator),24(cdrom),25(floppy),27(sudo),29(audio),30(dip),44(video),46(plugdev),100(users),101(netdev)
+root shadow field: *
+SUDO_USER (console login user): investigator
+PASS [P5-ISO-2]: Booted 6.12.117-vestara with noswap, sig_enforce=Y, lockdown=integrity, user-setup hook executed, investigator present, root locked, no build compilers, no legacy shadow paths
+
+=== [P5-ISO-3] Native Artifact Loading & vestara doctor ===
+vestara --version: vestara 0.2.0
+{
+  "block_devices": [
+    {
+      "dev_path": "/dev/sda",
+      "is_live_system_disk": false,
+      "model": "VBOX HARDDISK",
+      "mountpoints": [
+        "/cases"
+      ],
+      "name": "sda",
+      "partitions": [],
+      "removable": false,
+      "ro": false,
+      "serial": "",
+      "size_bytes": 4380438528,
+      "vendor": "ATA",
+      "vestara_protected": false
+    },
+    {
+      "dev_path": "/dev/sr0",
+      "is_live_system_disk": true,
+      "model": "CD-ROM",
+      "mountpoints": [
+        "/run/live/medium"
+      ],
+      "name": "sr0",
+      "partitions": [],
+      "removable": true,
+      "ro": true,
+      "serial": "",
+      "size_bytes": 374341632,
+      "vendor": "VBOX",
+      "vestara_protected": false
+    }
+  ],
+  "e01_runtime_ready": true,
+  "ewf_tools": {
+    "dmsetup": {
+      "found": true,
+      "is_symlink": false,
+      "path": "/usr/sbin/dmsetup",
+      "resolved_path": "/usr/sbin/dmsetup",
+      "symlink_target": null
+    },
+    "ewfinfo": {
+      "found": true,
+      "is_symlink": false,
+      "path": "/usr/bin/ewfinfo",
+      "resolved_path": "/usr/bin/ewfinfo",
+      "symlink_target": null
+    },
+    "ewfmount": {
+      "found": true,
+      "is_symlink": false,
+      "path": "/usr/bin/ewfmount",
+      "resolved_path": "/usr/bin/ewfmount",
+      "symlink_target": null
+    },
+    "ewfverify": {
+      "found": true,
+      "is_symlink": false,
+      "path": "/usr/bin/ewfverify",
+      "resolved_path": "/usr/bin/ewfverify",
+      "symlink_target": null
+    },
+    "fusermount": {
+      "found": true,
+      "is_symlink": true,
+      "path": "/usr/bin/fusermount",
+      "resolved_path": "/usr/bin/fusermount3",
+      "symlink_target": "fusermount3"
+    },
+    "fusermount3": {
+      "found": true,
+      "is_symlink": false,
+      "path": "/usr/bin/fusermount3",
+      "resolved_path": "/usr/bin/fusermount3",
+      "symlink_target": null
+    }
+  },
+  "free_space_tmp_bytes": 1037197312,
+  "healthy": true,
+  "is_vestara_kernel": true,
+  "kernel_lockdown_mode": "integrity",
+  "kernel_module_sig_enforced": true,
+  "kernel_protection_sysfs_present": true,
+  "kernel_release": "6.12.117-vestara",
+  "key_store_dir": "/root/.config/vestara/keys",
+  "legacy_shadow_paths": [],
+  "native_launcher_status": {
+    "elf_magic_ok": true,
+    "exists": true,
+    "expected_sha256": "5f3a04bf6f5f0baa58138b8a9d69db98627ed212d854b8ee59e37f279ebe0658",
+    "is_regular_file": true,
+    "is_symlink": false,
+    "issues": [],
+    "manifest_sha256_match": true,
+    "mode": "0o555",
+    "non_writable": true,
+    "ok": true,
+    "path": "/usr/lib/vestara/vestara_ewf_sandbox_launcher",
+    "root_owned": true,
+    "sha256": "5f3a04bf6f5f0baa58138b8a9d69db98627ed212d854b8ee59e37f279ebe0658",
+    "uid": 0
+  },
+  "native_manifest_error": null,
+  "native_manifest_libewf2_version": "20140816-1+b1",
+  "native_manifest_path": "/usr/share/vestara/native-artifacts.json",
+  "native_manifest_present": true,
+  "native_manifest_trust_qualification": "INTEGRITY_REFERENCE_NOT_INDEPENDENT_TRUST_ANCHOR",
+  "native_manifest_valid": true,
+  "native_shim_status": {
+    "elf_magic_ok": true,
+    "exists": true,
+    "expected_sha256": "242451c8ba939994534ca33bcb477d9a6aee6180e9453885f393faa16425e2c8",
+    "is_regular_file": true,
+    "is_symlink": false,
+    "issues": [],
+    "manifest_sha256_match": true,
+    "mode": "0o555",
+    "non_writable": true,
+    "ok": true,
+    "path": "/usr/lib/vestara/libvestara_ewf_shim.so",
+    "root_owned": true,
+    "sha256": "242451c8ba939994534ca33bcb477d9a6aee6180e9453885f393faa16425e2c8",
+    "uid": 0
+  },
+  "production_crypto_available": true,
+  "python_src_isolated_ok": true,
+  "python_src_issues": [],
+  "python_src_root": "/usr/share/vestara/python",
+  "swap_disabled": true,
+  "timestamp": "2026-11-29T07:43:24.331954Z",
+  "trusted_keys_count": 0,
+  "udev_guard_rules_present": true,
+  "warnings": []
+}
+PASS [P5-ISO-3]: vestara doctor healthy, e01_runtime_ready=True, 0555 0:0 native binaries match manifest
+
+=== [SETUP] Creating Disposable 16 MiB GPT+ext4 Source Image with Canary ===
+Original canary SHA-256: 6767b3fb3dc6c3be5fc7172269234ace594429828eb5d2600996ba7aa6d2770c
+Attached disposable evidence source read-only: /dev/loop1
+
+=== [P5-ISO-5] Default-Path E01 Acquisition & Isolated Verification ===
+{
+  "device_name": "loop1",
+  "device_ro": true,
+  "disk_ro": true,
+  "kernel_evidence_locked": true,
+  "parent_disk": "loop1",
+  "protection_state": "KERNEL_EVIDENCE_LOCKED_RO",
+  "sysfs_path": "/sys/block/loop1"
+}
+Confirmed live kernel Evidence Device Protection rejected sysfs unlock and raw dd write
+{
+  "case": {
+    "case_id": "CASE-ISO-01",
+    "created_at": "2026-11-29T07:43:26.053361Z",
+    "description": "",
+    "examiner": "IsoExaminer",
+    "key_id": "70cc42caf1de615c",
+    "public_key_hex": "4dc35841929b606ed178d08dec772726e5775b980dd41791e4717b80c9c33631",
+    "signing_key_fingerprint": "70cc42caf1de615c86d57d0888474200dbdd98c494d1b874f02ab178da9a7162",
+    "title": "Booted ISO Verification"
+  },
+  "case_dir": "/cases/CASE-ISO",
+  "signing_key_id": "70cc42caf1de615c",
+  "status": "initialised"
+}
+{
+  "assurance_warnings": [],
+  "commit_intent_relpath": "evidence/EV-ISO-01.e01.COMMIT_INTENT.json",
+  "commit_outcome": "COMMITTED",
+  "continuous_kernel_write_block_guaranteed": true,
+  "epistemic_scope_note": "E01 container verification confirms that the stored segments faithfully reconstruct the acquired logical stream recorded at acquisition time; it does not prove that the original physical source device remained unmodified throughout acquisition.",
+  "evidence": {
+    "acquired_at": "2026-11-29T07:43:28.191838Z",
+    "acquired_stream_blake2b": "33233ce791f8531d56f69e506bd52bbc495eabc4112a97aeec9452bcf5e52af4",
+    "acquired_stream_sha256": "708bb33746801a5a4566ff141996de54173b69e26ca446b2d3c5fd63b64c2970",
+    "acquisition_mode": "offline",
+    "acquisition_tool": "vestara-e01-shim",
+    "acquisition_tool_version": "0.2.0",
+    "bad_sector_count": 0,
+    "bad_sector_ranges_json": "[]",
+    "blake2b": "33233ce791f8531d56f69e506bd52bbc495eabc4112a97aeec9452bcf5e52af4",
+    "completed_at": "2026-11-29T07:43:28.191838Z",
+    "compression_level": "fast",
+    "container_relpath": "evidence/EV-ISO-01.e01",
+    "e01_metadata_json": "{\"acquisition_engine\":\"vestara-e01-shim\",\"acquisition_tool_version\":\"0.2.0\",\"compression_flags\":0,\"compression_flags_names\":[],\"compression_level\":\"fast\",\"compression_level_code\":1,\"configured_max_segment_bytes\":1572864000,\"effective_libewf_max_segment_bytes\":1572864000,\"error_policy\":\"abort\",\"ewf_format_code\":6,\"ewf_format_name\":\"encase6\",\"libewf_version\":\"20140816\",\"max_error_ranges_cap\":65536,\"step11_isolation_mode\":\"PRIVILEGED_MODE1_MECHANISM_B\",\"step11_production_grade_immutability\":true,\"stored_md5_hex\":\"2ac376eb72b49154a743565664503ba0\",\"stored_sha1_hex\":\"35715945c2c7309307bf9c038970956e05878957\"}",
+    "error_policy": "abort",
+    "evidence_id": "EV-ISO-01",
+    "image_format": "e01",
+    "image_path": "evidence/EV-ISO-01.e01",
+    "kernel_release": "6.12.117-vestara",
+    "label": "iso-disposable-gpt",
+    "protection_state": "KERNEL_EVIDENCE_LOCKED_RO",
+    "read_error_assurance": "VERIFIED_ZERO_ERRORS",
+    "readable_extents_sha256": "0b886cafb0b5cee117accdbabc8639ac195daeabdcb6852439b4d89471d6bc3a",
+    "segment_count": 1,
+    "sha256": "708bb33746801a5a4566ff141996de54173b69e26ca446b2d3c5fd63b64c2970",
+    "size_bytes": 16777216,
+    "source_path": "/dev/loop1",
+    "source_stream_blake2b": "33233ce791f8531d56f69e506bd52bbc495eabc4112a97aeec9452bcf5e52af4",
+    "source_stream_sha256": "708bb33746801a5a4566ff141996de54173b69e26ca446b2d3c5fd63b64c2970",
+    "started_at": "2026-11-29T07:43:27.286402Z",
+    "total_container_bytes": 39090,
+    "verification_status": "VERIFIED_AT_ACQUISITION",
+    "verified_at": "2026-11-29T07:43:28.191838Z"
+  },
+  "isolation_mode": "PRIVILEGED_MODE1_MECHANISM_B",
+  "production_grade_immutability": true,
+  "readable_extents_sha256": "0b886cafb0b5cee117accdbabc8639ac195daeabdcb6852439b4d89471d6bc3a",
+  "source_protection_assurance": "KERNEL_LATCHED_RO",
+  "standard_ro_fallback_used": false,
+  "wal_checkpoint_warnings": []
+}
+{
+  "actual_bad_sector_count": 0,
+  "actual_blake2b": "33233ce791f8531d56f69e506bd52bbc495eabc4112a97aeec9452bcf5e52af4",
+  "actual_readable_extents_sha256": "0b886cafb0b5cee117accdbabc8639ac195daeabdcb6852439b4d89471d6bc3a",
+  "actual_sha256": "708bb33746801a5a4566ff141996de54173b69e26ca446b2d3c5fd63b64c2970",
+  "actual_size_bytes": 16777216,
+  "audit_persistence": "CONFIRMED_COMMITTED",
+  "authenticated_custody": true,
+  "concurrent_evidence_mutation_detected": false,
+  "custody_mutated": true,
+  "custody_seq": 4,
+  "diagnostics": [],
+  "epistemic_scope_note": "E01 container verification confirms that the stored segments faithfully reconstruct the acquired logical stream recorded at acquisition time; it does not prove that the original physical source device remained unmodified throughout acquisition.",
+  "evidence_id": "EV-ISO-01",
+  "exit_code": 0,
+  "expected_bad_sector_count": 0,
+  "expected_blake2b": "33233ce791f8531d56f69e506bd52bbc495eabc4112a97aeec9452bcf5e52af4",
+  "expected_readable_extents_sha256": "0b886cafb0b5cee117accdbabc8639ac195daeabdcb6852439b4d89471d6bc3a",
+  "expected_sha256": "708bb33746801a5a4566ff141996de54173b69e26ca446b2d3c5fd63b64c2970",
+  "expected_size_bytes": 16777216,
+  "image_format": "e01",
+  "image_path": "/cases/CASE-ISO/evidence/EV-ISO-01.e01",
+  "isolation_mode": "PRIVILEGED_MODE1_MECHANISM_B",
+  "mismatches": [],
+  "outcome": "VERIFIED_OK",
+  "passed": true,
+  "production_grade_immutability": true,
+  "segment_count": 1,
+  "tamper_recorded_in_custody": false,
+  "verification_status": "VERIFIED_OK",
+  "verified_at": "2026-11-29T07:43:28.835336Z"
+}
+ewfverify 20140816
+
+Verify started at: Nov 29, 2026 07:43:29
+This could take a while.
+
+Verify completed at: Nov 29, 2026 07:43:29
+
+Read: 16 MiB (16777216 bytes) in 0 second(s).
+
+MD5 hash stored in file:		2ac376eb72b49154a743565664503ba0
+MD5 hash calculated over data:		2ac376eb72b49154a743565664503ba0
+
+Additional hash values:
+SHA1:	35715945c2c7309307bf9c038970956e05878957
+
+ewfverify: SUCCESS
+PASS [P5-ISO-5]: E01 acquired & verified via default paths (VERIFIED_OK, CONFIRMED_COMMITTED, ewfverify SUCCESS)
+
+=== [P5-ISO-4] Evidential Mode 1 Sandbox Verification on OverlayFS under lockdown=integrity ===
+--- (a) OverlayFS + Lockdown Preconditions ---
+/usr/lib/vestara fs          : overlayfs
+/usr/share/vestara/python fs : overlayfs
+lockdown                     : none [integrity] confidentiality
+--- (c) Direct Frozen IsolatedVerificationResult & worker_security_attestation ---
+IsolatedVerificationResult summary: {
+  "concurrent_evidence_mutation_detected": false,
+  "isolation_mode": "PRIVILEGED_MODE1_MECHANISM_B",
+  "libewf_version": "20140816",
+  "production_grade_immutability": true,
+  "snapshot_authenticated_pre_parse": true,
+  "worker_security_attestation": {
+    "at_parse_start_exec_map_count": 23,
+    "at_parse_start_rwx_count": 0,
+    "egid": 65534,
+    "euid": 65534,
+    "gid": 65534,
+    "pid": 1,
+    "post_parse_exec_map_count": 23,
+    "post_parse_rwx_count": 0,
+    "pre_call_exec_map_count": 23,
+    "pre_call_rwx_count": 0,
+    "pre_seccomp_exec_map_count": 23,
+    "pre_seccomp_rwx_count": 0,
+    "seccomp_instruction_count": 56,
+    "seccomp_tsync_enforced": true,
+    "threads_before_hardening": 1,
+    "transitioned_rwx_count": 1,
+    "uid": 65534
+  }
+}
+PASS [P5-ISO-4c]: All worker_security_attestation fields verified (pid=1, 65534:65534, 0 RWX, seccomp_insns=56)
+--- (d) Independent Kernel-Observable Mechanism Probes on Booted ISO ---
+Kernel-observable sandbox probe: {
+  "hostname": "vestara-verify",
+  "mountinfo_lines": [
+    "60 124 0:40 /p5_iso4_snap_k30l9ua7 /snap ro,nosuid,nodev,noexec,relatime shared:49 - tmpfs tmpfs rw,inode64",
+    "61 124 0:26 /usr/lib/vestara /opt/vestara/shim ro,nosuid,nodev,noatime shared:1 - overlay overlay rw,lowerdir=/run/live/rootfs/filesystem.squashfs/,upperdir=/run/live/overlay/rw,workdir=/run/live/overlay/work,redirect_dir=on,uuid=on",
+    "62 124 0:26 /usr/share/vestara/python /opt/vestara/src ro,nosuid,nodev,noexec,noatime shared:1 - overlay overlay rw,lowerdir=/run/live/rootfs/filesystem.squashfs/,upperdir=/run/live/overlay/rw,workdir=/run/live/overlay/work,redirect_dir=on,uuid=on",
+    "124 63 0:50 / / ro,nosuid,nodev,noexec,relatime - tmpfs tmpfs ro,size=16384k,mode=755,inode64",
+    "126 124 0:51 / /proc ro,nosuid,nodev,noexec,relatime - proc proc ro"
+  ],
+  "net_ifaces": [
+    "lo"
+  ],
+  "pid": 1,
+  "seccomp_instruction_count": 56,
+  "snap_write_errno": 30,
+  "status": {
+    "CapAmb": "0000000000000000",
+    "CapBnd": "0000000000000000",
+    "CapEff": "0000000000000000",
+    "CapInh": "0000000000000000",
+    "CapPrm": "0000000000000000",
+    "Gid": "65534\t65534\t65534\t65534",
+    "Groups": "",
+    "NoNewPrivs": "1",
+    "Pid": "1",
+    "Seccomp": "2",
+    "Uid": "65534\t65534\t65534\t65534"
+  }
+}
+Disallowed syscall (socket) under install_ewf_verify_seccomp exit status: 159 (expected 128+SIGSYS=159)
+PASS [P5-ISO-4d]: Independent kernel observables verified (open_tree+move_mount+pivot_root RO mounts, EROFS/EACCES, PID 1, netns lo-only, 65534:65534, 0 caps, NoNewPrivs=1, Seccomp=2, SIGSYS kill)
+--- (e) Non-Root Production Mode 1 Refusal Check ---
+PASS [P5-ISO-4e]: Unprivileged production Mode 1 failed closed: Production Mechanism B verification requires privileged Mode 1 (euid == 0, got euid=1000); unprivileged userns and non-namespace fallbacks are prohibited in production
+--- (f) Epistemic Scope Notice ---
+NOTE [P5-ISO-4f]: P5-ISO-4 verifies ONLY the isolated verification environment during E01 parsing; it does NOT prove that the original physical source device remained unmodified throughout acquisition.
+
+=== [P5-ISO-6a] Recovery: Clean Committed Case Idempotency (Row 5) ===
+{
+  "case_dir": "/cases/CASE-ISO",
+  "cleaned_temp_markers": [],
+  "items": [
+    {
+      "action": "NO_ACTION_NEEDED",
+      "error_code": null,
+      "error_type": null,
+      "evidence_id": "EV-ISO-01",
+      "outcome": "COMMITTED",
+      "quarantined_relpaths": [],
+      "reason": "Reconciled COMMITTED against permanently retained COMMIT_INTENT.json; no action needed",
+      "segment_digests_verified": true
+    }
+  ]
+}
+PASS [P5-ISO-6a]: exit 0, COMMITTED / NO_ACTION_NEEDED, bytes & custody unchanged
+
+=== [P5-ISO-6b] Recovery: Exact Post-Step-4 Interrupted Staging (Row 2) ===
+{
+  "case_dir": "/cases/CASE-ISO-REC-STAGING",
+  "cleaned_temp_markers": [],
+  "items": [
+    {
+      "action": "QUARANTINED_AND_RECORDED",
+      "error_code": null,
+      "error_type": null,
+      "evidence_id": "EV-INT-01",
+      "outcome": "NOT_COMMITTED",
+      "quarantined_relpaths": [
+        "evidence/EV-INT-01.e01.incomplete"
+      ],
+      "reason": "Recovered interrupted staging directory into quarantine; recorded INCOMPLETE_FAILED for ['evidence/EV-INT-01.e01.incomplete']",
+      "segment_digests_verified": false
+    }
+  ]
+}
+PASS [P5-ISO-6b]: exit 0, NOT_COMMITTED / QUARANTINED_AND_RECORDED, bit-exact quarantine bytes, signed EVIDENCE_ACQUISITION_INTERRUPTED, idempotent
+
+=== [P5-ISO-6c] Recovery & Verify: Separate Missing COMMIT_INTENT.json (Row 15 / Stage 2a) ===
+{
+  "case_dir": "/cases/CASE-ISO-REC-NOINTENT",
+  "cleaned_temp_markers": [],
+  "items": [
+    {
+      "action": "PRESERVED_INDETERMINATE",
+      "error_code": "MISSING_COMMIT_INTENT",
+      "error_type": null,
+      "evidence_id": "EV-ISO-01",
+      "outcome": "INDETERMINATE",
+      "quarantined_relpaths": [],
+      "reason": "SQLite contains evidence/custody rows but primary COMMIT_INTENT.json is missing",
+      "segment_digests_verified": false
+    }
+  ]
+}
+{
+  "actual_bad_sector_count": null,
+  "actual_blake2b": null,
+  "actual_readable_extents_sha256": null,
+  "actual_sha256": null,
+  "actual_size_bytes": null,
+  "audit_persistence": "NOT_APPLICABLE",
+  "authenticated_custody": true,
+  "concurrent_evidence_mutation_detected": false,
+  "custody_mutated": false,
+  "custody_seq": null,
+  "diagnostics": [
+    "COMMIT_INTENT_CORRUPT_OR_UNREADABLE: [Errno 2] No such file or directory: 'EV-ISO-01.e01.COMMIT_INTENT.json'"
+  ],
+  "epistemic_scope_note": "E01 container verification confirms that the stored segments faithfully reconstruct the acquired logical stream recorded at acquisition time; it does not prove that the original physical source device remained unmodified throughout acquisition.",
+  "evidence_id": "EV-ISO-01",
+  "exit_code": 7,
+  "expected_bad_sector_count": 0,
+  "expected_blake2b": "33233ce791f8531d56f69e506bd52bbc495eabc4112a97aeec9452bcf5e52af4",
+  "expected_readable_extents_sha256": "0b886cafb0b5cee117accdbabc8639ac195daeabdcb6852439b4d89471d6bc3a",
+  "expected_sha256": "708bb33746801a5a4566ff141996de54173b69e26ca446b2d3c5fd63b64c2970",
+  "expected_size_bytes": 16777216,
+  "image_format": "e01",
+  "image_path": "/cases/CASE-ISO-REC-NOINTENT/evidence/EV-ISO-01.e01",
+  "isolation_mode": null,
+  "mismatches": [],
+  "outcome": "INDETERMINATE_RECOVERY_REQUIRED",
+  "passed": false,
+  "production_grade_immutability": null,
+  "segment_count": 1,
+  "tamper_recorded_in_custody": false,
+  "verification_status": "VERIFIED_OK",
+  "verified_at": "2026-11-29T07:43:36.778602Z"
+}
+recover exit=7, verify exit=7
+PASS [P5-ISO-6c]: recover exit 7 (PRESERVED_INDETERMINATE), verify exit 7 (INDETERMINATE_RECOVERY_REQUIRED), zero byte/DB/custody mutation
+
+=== [P5-ISO-6d] Volatile RAM Destination Refusal ===
+/tmp FSTYPE: tmpfs
+ERROR: ABORTING ACQUISITION (INCONCLUSIVE): Cannot establish complete backing-device coverage for destination '/tmp/volatile-case/evidence': Cannot establish complete backing-device coverage for filesystem type 'tmpfs'
+volatile acquire exit=1
+PASS [P5-ISO-6d]: Volatile /tmp destination refused with exit 1 and zero evidence/DB writes
+
+=== [P5-ISO-7] ewfmount (fuse3) + SleuthKit Canary Recovery ===
+ewfmount 20140816
+
+GUID Partition Table (EFI)
+Offset Sector: 0
+Units are in 512-byte sectors
+
+      Slot      Start        End          Length       Description
+000:  Meta      0000000000   0000000000   0000000001   Safety Table
+001:  -------   0000000000   0000002047   0000002048   Unallocated
+002:  Meta      0000000001   0000000001   0000000001   GPT Header
+003:  Meta      0000000002   0000000033   0000000032   Partition Table
+004:  000       0000002048   0000030719   0000028672   Linux
+005:  -------   0000030720   0000032767   0000002048   Unallocated
+Partition 1 start sector: 2048
+FILE SYSTEM INFORMATION
+--------------------------------------------
+File System Type: Ext4
+Volume Name: 
+Volume ID: 62f06cb955296f93f94c69bd946e552f
+
+Last Written at: 2026-11-29 07:43:24 (UTC)
+Last Checked at: 2026-11-29 07:43:24 (UTC)
+
+Last Mounted at: 2026-11-29 07:43:24 (UTC)
+Unmounted properly
+Last mounted on: /tmp/src_populate
+
+Source OS: Linux
+Dynamic Structure
+Compat Features: Journal, Ext Attributes, Resize Inode, Dir Index
+InCompat Features: Filetype, Extents, 64bit, Flexible Block Groups, 
+Read Only Compat Features: Sparse Super, Large File, Huge File, Extra Inode Size
+
+Journal ID: 00
+Journal Inode: 8
+
+METADATA INFORMATION
+--------------------------------------------
+Inode Range: 1 - 3585
+d/d 11:	lost+found
+r/r 13:	canary.txt
+V/V 3585:	$OrphanFiles
+Canary inode: 13
+Recovered canary SHA-256: 6767b3fb3dc6c3be5fc7172269234ace594429828eb5d2600996ba7aa6d2770c
+PASS [P5-ISO-7]: ewfmount + SleuthKit recovered canary SHA-256 bit-identical (6767b3fb3dc6c3be5fc7172269234ace594429828eb5d2600996ba7aa6d2770c)
+
+=== [ISO-REGRESSION] Raw Acquire/Verify, Offline Playbook, Correlate, Report, Manifest, Dashboard ===
+PASS [ISO-REGRESSION]: All Live ISO workflows passed cleanly
+
+========================================================================
+ALL BOOTED LIVE ISO GATES (P5-ISO-2..P5-ISO-7 + REGRESSION) PASSED!
+Transcript saved at: /cases/iso-e01-t06-transcript.txt
+========================================================================

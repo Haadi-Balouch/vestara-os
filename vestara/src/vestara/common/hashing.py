@@ -6,6 +6,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 import hashlib
 import json
+import os
 from pathlib import Path
 from typing import Any, BinaryIO, Callable
 
@@ -89,3 +90,34 @@ def hash_file(
     file_path = Path(path)
     with file_path.open("rb") as fh:
         return hash_stream(fh, chunk_size=chunk_size, progress_cb=progress_cb)
+
+
+def hash_fd(
+    fd: int,
+    chunk_size: int = DEFAULT_CHUNK_SIZE,
+    progress_cb: Callable[[int], None] | None = None,
+) -> FileHashes:
+    """Compute SHA-256 and BLAKE2b-256 directly from an already-open file descriptor.
+
+    Seeks to offset 0 and reads using `os.read()` without reopening by path or closing `fd`.
+    """
+    if chunk_size <= 0:
+        raise ValueError("chunk_size must be positive")
+    os.lseek(fd, 0, os.SEEK_SET)
+    sha = hashlib.sha256()
+    b2b = hashlib.blake2b(digest_size=32)
+    total = 0
+    while True:
+        chunk = os.read(fd, chunk_size)
+        if not chunk:
+            break
+        sha.update(chunk)
+        b2b.update(chunk)
+        total += len(chunk)
+        if progress_cb is not None:
+            progress_cb(total)
+    return FileHashes(
+        sha256=sha.hexdigest(),
+        blake2b=b2b.hexdigest(),
+        size_bytes=total,
+    )

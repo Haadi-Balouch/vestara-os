@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: GPL-3.0-or-later
 #
-# Prepare a fresh Debian 13 "trixie" build VM for VESTARA.
+# Prepare a fresh Debian 13 "trixie" build VM for VESTARA OS v0.2.0.
 # Run as your normal user from inside the cloned repo:
 #     ./tools/vm-bootstrap.sh
 # Safe to re-run. Ends with a summary block to paste back.
@@ -82,14 +82,14 @@ PACKAGES=(
     # live-build / ISO
     live-build debootstrap squashfs-tools xorriso mtools dosfstools
     grub-pc-bin grub-efi-amd64-bin isolinux syslinux-common
-    # kernel build (make bindeb-pkg)
+    # kernel and vestara-tools native build (make bindeb-pkg & make deb)
     build-essential bc bison flex libssl-dev libelf-dev libncurses-dev
-    dwarves cpio kmod fakeroot dpkg-dev debhelper devscripts openssl python3
+    libewf-dev dwarves cpio kmod fakeroot dpkg-dev debhelper devscripts
+    openssl python3
     # Python development and tests (Debian-packaged only, see ADR 0006)
     python3-venv python3-pytest python3-cryptography python3-yaml
-    python3-jinja2 python3-fastapi python3-uvicorn python3-httpx
-    # forensic tools used by integration tests
-    sleuthkit dc3dd gddrescue ewf-tools qemu-utils parted exfatprogs
+    # forensic tools used by integration tests (build/test VM only)
+    sleuthkit dc3dd gddrescue ewf-tools fuse3 dmsetup qemu-utils parted exfatprogs
 )
 
 log "Checking package availability"
@@ -132,6 +132,10 @@ echo "vCPUs          : ${cpus}"
 echo "RAM            : ${mem_gb} GB"
 echo "free on /      : ${free_gb} GB"
 echo "live-build     : $(dpkg-query -W -f='${Version}' live-build 2>/dev/null || echo missing)"
+echo "libewf2        : $(dpkg-query -W -f='${Version}' libewf2 2>/dev/null || echo missing)"
+echo "libewf-dev     : $(dpkg-query -W -f='${Version}' libewf-dev 2>/dev/null || echo missing)"
+echo "fuse3          : $(dpkg-query -W -f='${Version}' fuse3 2>/dev/null || echo missing)"
+echo "dmsetup        : $(dpkg-query -W -f='${Version}' dmsetup 2>/dev/null || echo missing)"
 echo "gcc            : $(gcc -dumpfullversion 2>/dev/null || echo missing)"
 echo "python3        : $(python3 -c 'import sys; print(sys.version.split()[0])')"
 echo "linux source versions available:"

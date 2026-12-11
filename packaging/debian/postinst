@@ -1,0 +1,43 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later
+set -e
+
+PY_ROOT="/usr/share/vestara/python"
+
+case "$1" in
+    configure)
+        umask 022
+        if command -v py3compile >/dev/null 2>&1; then
+            py3compile "${PY_ROOT}"
+        fi
+
+        # Fail closed if any symlink exists anywhere under the private Python tree.
+        if [ -n "$(find "${PY_ROOT}" -type l 2>/dev/null)" ]; then
+            echo "ERROR: vestara-tools: forbidden symlink detected inside ${PY_ROOT}" >&2
+            exit 1
+        fi
+
+        # Non-destructive warning for legacy v0.1.x installations on user-managed hosts.
+        if [ -e /usr/local/bin/vestara ] || [ -L /usr/local/bin/vestara ]; then
+            echo "WARNING: vestara-tools: legacy /usr/local/bin/vestara detected." >&2
+            echo "         Remove it manually if it shadows /usr/bin/vestara in PATH:" >&2
+            echo "         sudo rm -f /usr/local/bin/vestara" >&2
+        fi
+        if [ -e /usr/lib/python3/dist-packages/vestara ] || [ -L /usr/lib/python3/dist-packages/vestara ]; then
+            echo "WARNING: vestara-tools: legacy /usr/lib/python3/dist-packages/vestara detected." >&2
+            echo "         /usr/bin/vestara (-I) and vestara.pth prioritize ${PY_ROOT}," >&2
+            echo "         but manual cleanup is recommended:" >&2
+            echo "         sudo rm -rf /usr/lib/python3/dist-packages/vestara" >&2
+        fi
+        ;;
+    abort-upgrade|abort-remove|abort-deconfigure)
+        ;;
+    *)
+        echo "postinst called with unknown argument '$1'" >&2
+        exit 1
+        ;;
+esac
+
+#DEBHELPER#
+
+exit 0

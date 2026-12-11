@@ -8,10 +8,13 @@
 # 3. If the custom VESTARA kernel (`*-vestara`) is installed, ensure its
 #    initramfs is generated with live-boot hooks and make it the sole kernel
 #    in /boot so syslinux/GRUB boots `-vestara` by default.
+# 4. Run non-destructive sanity verification of installed vestara-tools native
+#    binaries and isolated private Python tree.
 
 set -e
 
 systemctl mask swap.target || true
+systemctl mask ssh.service ssh.socket || true
 mkdir -p /cases
 chmod 0755 /cases
 
@@ -33,3 +36,27 @@ for vmlinuz in /boot/vmlinuz-*-vestara; do
         break
     fi
 done
+
+# Non-destructive chroot sanity check for vestara-tools native artifacts & Python tree.
+if [ -d /usr/lib/vestara ]; then
+    for bin in /usr/lib/vestara/libvestara_ewf_shim.so /usr/lib/vestara/vestara_ewf_sandbox_launcher; do
+        if [ ! -f "$bin" ] || [ -L "$bin" ]; then
+            echo "ERROR: missing or symlinked VESTARA native artifact in chroot: $bin" >&2
+            exit 1
+        fi
+        mode="$(stat -c '%a' "$bin")"
+        owner="$(stat -c '%u:%g' "$bin")"
+        if [ "$mode" != "555" ] || [ "$owner" != "0:0" ]; then
+            echo "ERROR: invalid permissions/ownership on $bin (mode=$mode owner=$owner)" >&2
+            exit 1
+        fi
+    done
+    if [ ! -f /usr/share/vestara/python/vestara/evidence/ewf_verify_worker.py ]; then
+        echo "ERROR: missing isolated private Python worker under /usr/share/vestara/python/" >&2
+        exit 1
+    fi
+    if [ -n "$(find /usr/share/vestara/python -type l 2>/dev/null)" ]; then
+        echo "ERROR: forbidden symlink detected under /usr/share/vestara/python/" >&2
+        exit 1
+    fi
+fi

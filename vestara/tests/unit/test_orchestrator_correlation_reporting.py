@@ -5,12 +5,14 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import os
 from pathlib import Path
 import shutil
 import tempfile
 import threading
 import unittest
-from urllib.request import urlopen
+from urllib.error import HTTPError
+from urllib.request import Request, urlopen
 
 from vestara.case.db import CaseWorkspace
 from vestara.correlation.engine import CorrelationEngine
@@ -35,8 +37,15 @@ populate_synthetic_root = _SYNTH_MOD.populate_synthetic_root
 class TestOrchestratorCorrelationReporting(unittest.TestCase):
     def setUp(self) -> None:
         self.tmp_dir = Path(tempfile.mkdtemp(prefix="vestara-test-m345-"))
+        self.keystore_dir = self.tmp_dir / "isolated-keystore"
+        self._prev_ks = os.environ.get("VESTARA_KEY_STORE")
+        os.environ["VESTARA_KEY_STORE"] = str(self.keystore_dir)
 
     def tearDown(self) -> None:
+        if self._prev_ks is None:
+            os.environ.pop("VESTARA_KEY_STORE", None)
+        else:
+            os.environ["VESTARA_KEY_STORE"] = self._prev_ks
         shutil.rmtree(self.tmp_dir, ignore_errors=True)
 
     def test_collector_architectural_separation_and_path_traversal(self) -> None:
@@ -168,16 +177,31 @@ class TestOrchestratorCorrelationReporting(unittest.TestCase):
 
         srv = create_dashboard_server(case_dir, host="127.0.0.1", port=0)
         port = srv.server_address[1]
+        auth_token = srv.vestara_state.auth_token
         t = threading.Thread(target=srv.serve_forever, daemon=True)
         t.start()
         try:
-            with urlopen(f"http://127.0.0.1:{port}/api/findings", timeout=5) as resp:
+            # Unauthenticated API access must fail closed with 401 Unauthorized
+            with self.assertRaises(HTTPError) as unauth_ctx:
+                urlopen(f"http://127.0.0.1:{port}/api/findings", timeout=5)
+            self.assertEqual(unauth_ctx.exception.code, 401)
+
+            # Authenticated API access succeeds
+            req = Request(
+                f"http://127.0.0.1:{port}/api/findings",
+                headers={"Authorization": f"Bearer {auth_token}"},
+            )
+            with urlopen(req, timeout=5) as resp:
                 self.assertEqual(resp.status, 200)
                 api_findings = json.loads(resp.read().decode("utf-8"))
                 self.assertEqual(len(api_findings), len(findings))
+
+            # Unauthenticated GET / serves login shell without leaking any auth token
             with urlopen(f"http://127.0.0.1:{port}/", timeout=5) as resp:
                 self.assertEqual(resp.status, 200)
-                self.assertIn("VESTARA OS", resp.read().decode("utf-8"))
+                body = resp.read().decode("utf-8")
+                self.assertIn("VESTARA OS", body)
+                self.assertNotIn(auth_token, body)
         finally:
             srv.shutdown()
             srv.server_close()

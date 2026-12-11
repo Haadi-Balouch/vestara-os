@@ -5,10 +5,10 @@ live-boot
 live-boot-initramfs-tools
 live-config
 live-config-systemd
+user-setup
 systemd-sysv
 sudo
 openssh-client
-openssh-server
 iproute2
 iputils-ping
 net-tools

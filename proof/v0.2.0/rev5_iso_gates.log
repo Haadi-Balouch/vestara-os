@@ -1,0 +1,7 @@
+    [Gate 1 PASS] libewf2 parity: host=20140816-1+b1 == chroot=20140816-1+b1
+    [Gate 2 PASS] libewf-dev, gcc, libc6-dev, make strictly absent from chroot
+    [Gate 3 PASS] vestara-tools (0.2.0-1) and all required runtime packages installed in chroot
+    [Gate 4 PASS] chroot native binaries are 0:0 0555, pass ELF gates, and match native-artifacts.json
+    [Gate 5 PASS] chroot /usr/share/vestara/python/ verified symlink-free, 0:0, non-writable
+    [Gate 6 PASS] legacy /usr/local/bin/vestara and dist-packages/vestara absent from chroot
+    [Gate 7 PASS] chroot /usr/bin/vestara --version -> vestara 0.2.0
