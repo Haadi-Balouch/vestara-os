@@ -1,0 +1,37 @@
+test_f1_01_worker_envelope_strict_class_and_code_validation (tests.unit.test_ewf_verify_sandbox.TestF1WorkerErrorContractAndBadSectorValidation.test_f1_01_worker_envelope_strict_class_and_code_validation) ... ok
+test_f1_02_validate_container_bad_sector_metadata_uint32_coalesced_overflow_and_bools (tests.unit.test_ewf_verify_sandbox.TestF1WorkerErrorContractAndBadSectorValidation.test_f1_02_validate_container_bad_sector_metadata_uint32_coalesced_overflow_and_bools) ... ok
+test_f1_03_shim_rc_mapping_and_callback_exception_preservation (tests.unit.test_ewf_verify_sandbox.TestF1WorkerErrorContractAndBadSectorValidation.test_f1_03_shim_rc_mapping_and_callback_exception_preservation) ... ok
+test_01_launcher_build_and_elf_gates (tests.unit.test_ewf_verify_sandbox.TestNativeLinuxSandbox.test_01_launcher_build_and_elf_gates) ... ok
+test_02_end_to_end_multiseq_error2_eaa106_ws1t8c_and_wx_regression (tests.unit.test_ewf_verify_sandbox.TestNativeLinuxSandbox.test_02_end_to_end_multiseq_error2_eaa106_ws1t8c_and_wx_regression) ... ok
+test_03_production_fail_closed_and_mode1_nonroot_snapshot_protection (tests.unit.test_ewf_verify_sandbox.TestNativeLinuxSandbox.test_03_production_fail_closed_and_mode1_nonroot_snapshot_protection) ... ok
+test_04_worker_descriptors_and_parent_output_caps (tests.unit.test_ewf_verify_sandbox.TestNativeLinuxSandbox.test_04_worker_descriptors_and_parent_output_caps) ... ok
+test_05_live_seccomp_kills_forbidden_syscalls_and_write_writev_fd_filter (tests.unit.test_ewf_verify_sandbox.TestNativeLinuxSandbox.test_05_live_seccomp_kills_forbidden_syscalls_and_write_writev_fd_filter) ... ok
+test_06_adversarial_escape_probes_allowlist_proc_and_rlimits (tests.unit.test_ewf_verify_sandbox.TestNativeLinuxSandbox.test_06_adversarial_escape_probes_allowlist_proc_and_rlimits) ... ok
+test_07_pre_spawn_tamper_and_mid_parse_mutate_then_restore (tests.unit.test_ewf_verify_sandbox.TestNativeLinuxSandbox.test_07_pre_spawn_tamper_and_mid_parse_mutate_then_restore) ... ok
+test_08_worker_crash_timeout_and_zero_orphan_cleanup (tests.unit.test_ewf_verify_sandbox.TestNativeLinuxSandbox.test_08_worker_crash_timeout_and_zero_orphan_cleanup) ... ok
+test_09_adversarial_parent_rename_and_replace_after_snapshot_auth (tests.unit.test_ewf_verify_sandbox.TestNativeLinuxSandbox.test_09_adversarial_parent_rename_and_replace_after_snapshot_auth)
+Revision 2 P1 regression: non-root rename + replacement of `.verify.*` through a ... ok
+test_10_trusted_python_src_tree_enforcement (tests.unit.test_ewf_verify_sandbox.TestNativeLinuxSandbox.test_10_trusted_python_src_tree_enforcement)
+Revision 3 P1 regression: enforce root-owned, non-writable, symlink-free ... ok
+test_11_adversarial_orig_segment_replaced_between_open_and_lstat (tests.unit.test_ewf_verify_sandbox.TestNativeLinuxSandbox.test_11_adversarial_orig_segment_replaced_between_open_and_lstat)
+Revision 3 P1 regression: replacing, symlinking, or unlinking an original ... ok
+test_14_f1_native_stage5a_snapshot_failures_and_stage3_separation (tests.unit.test_ewf_verify_sandbox.TestNativeLinuxSandbox.test_14_f1_native_stage5a_snapshot_failures_and_stage3_separation)
+Native Linux proof: Stage 5a private-snapshot failures are operational; Stage 3 source failures are typed integrity. ... ok
+test_15_f1_native_c_shim_stream_overrun_truncation_and_overflow (tests.unit.test_ewf_verify_sandbox.TestNativeLinuxSandbox.test_15_f1_native_c_shim_stream_overrun_truncation_and_overflow)
+Native C-shim proof compiling production `_ewf_shim.c` directly: ... ok
+test_01_valid_launcher_elf_passes (tests.unit.test_ewf_verify_sandbox.TestSandboxLauncherElfGates.test_01_valid_launcher_elf_passes) ... ok
+test_02_rejects_extra_dt_needed_and_missing_hardening (tests.unit.test_ewf_verify_sandbox.TestSandboxLauncherElfGates.test_02_rejects_extra_dt_needed_and_missing_hardening) ... ok
+test_01_arch_and_x32_guards (tests.unit.test_ewf_verify_sandbox.TestSeccompBpfPolicyAndTsync.test_01_arch_and_x32_guards) ... ok
+test_02_unconditional_allow_and_default_kill (tests.unit.test_ewf_verify_sandbox.TestSeccompBpfPolicyAndTsync.test_02_unconditional_allow_and_default_kill) ... ok
+test_03_openat_mmap_mprotect_ioctl_and_write_writev_filtering (tests.unit.test_ewf_verify_sandbox.TestSeccompBpfPolicyAndTsync.test_03_openat_mmap_mprotect_ioctl_and_write_writev_filtering) ... ok
+test_04_tsync_installer_fails_closed_without_fallback (tests.unit.test_ewf_verify_sandbox.TestSeccompBpfPolicyAndTsync.test_04_tsync_installer_fails_closed_without_fallback) ... ok
+test_01_production_fail_closed_policy_and_zero_env_bypass (tests.unit.test_ewf_verify_sandbox.TestSnapshotOrchestratorContracts.test_01_production_fail_closed_policy_and_zero_env_bypass) ... ok
+test_02_scratch_space_and_response_attestation_validation (tests.unit.test_ewf_verify_sandbox.TestSnapshotOrchestratorContracts.test_02_scratch_space_and_response_attestation_validation) ... ok
+test_01_wx_parser_accepts_rx_and_rejects_any_rwx (tests.unit.test_ewf_verify_sandbox.TestWorkerValidationAndWxGuards.test_01_wx_parser_accepts_rx_and_rejects_any_rwx) ... ok
+test_02_single_thread_check_enforced (tests.unit.test_ewf_verify_sandbox.TestWorkerValidationAndWxGuards.test_02_single_thread_check_enforced) ... ok
+test_03_worker_request_path_and_schema_validation (tests.unit.test_ewf_verify_sandbox.TestWorkerValidationAndWxGuards.test_03_worker_request_path_and_schema_validation) ... ok
+
+----------------------------------------------------------------------
+Ran 27 tests in 21.549s
+
+OK

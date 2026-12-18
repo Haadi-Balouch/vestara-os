@@ -1,0 +1,212 @@
+======================================================================
+VESTARA OS v0.3.0 GRAPHICAL LIVE ISO — COMPLETE BOOTED VALIDATION
+======================================================================
+Linux vestara 6.12.117-vestara #1vestara1 SMP PREEMPT_DYNAMIC Sat Dec  5 07:27:11 EST 2026 x86_64 GNU/Linux
+BOOT_IMAGE=/live/vmlinuz boot=live components hostname=vestara username=investigator noautologin noswap ro module.sig_enforce=1 lockdown=integrity initrd=/live/initrd.img
+--- 1. PACKAGE INVENTORY (REQUIRED PRESENT & FORBIDDEN ABSENT) ---
+dpkg-query: no packages found matching gvfs-daemons
+dpkg-query: no packages found matching gvfs-fuse
+dpkg-query: no packages found matching usbmount
+dpkg-query: no packages found matching autofs
+firefox-esr 153.9.0esr-1~deb13u1
+gvfs 
+gvfs-backends 
+lightdm 1.32.0-6+deb13u1
+lightdm-gtk-greeter 2.0.9-1
+linux-image-6.12.117-vestara 6.12.117-1vestara1
+openssh-server 
+polkitd 126-2
+thunar 4.20.2-1+deb13u1
+thunar-volman 
+udisks2 
+vestara-tools 0.3.0-1
+xclip 0.13-4
+xfce4-panel 4.20.4-1
+xfce4-session 4.20.2-2
+xfce4-settings 4.20.1-1
+xfce4-terminal 1.1.4-1
+xfdesktop4 4.20.1-1
+xfwm4 4.20.0-1
+xserver-xorg-core 2:21.1.16-1.3+deb13u4
+zenity 4.1.90-1
+--- 2. NETWORK EXPOSURE (ONLY LOOPBACK 127.0.0.1:8484 ON TCP) ---
+Netid State  Recv-Q Send-Q                          Local Address:Port Peer Address:PortProcess                           
+udp   UNCONN 0      0                                   10.0.2.15:68        0.0.0.0:*    users:(("dhcpcd",pid=944,fd=3))  
+udp   UNCONN 0      0      [fd17:625c:f037:2:d1a5:6755:d40f:b349]:546          [::]:*    users:(("dhcpcd",pid=856,fd=3))  
+udp   UNCONN 0      0          [fe80::12fd:b725:63c1:3fcc]%enp0s3:546          [::]:*    users:(("dhcpcd",pid=762,fd=3))  
+tcp   LISTEN 0      5                                   127.0.0.1:8484      0.0.0.0:*    users:(("vestara",pid=1105,fd=3))
+--- 3. RESOURCE & PERFORMANCE MEASUREMENTS (REAL MEASURED) ---
+Startup finished in 8.862s (kernel) + 16.697s (userspace) = 25.560s 
+graphical.target reached after 16.681s in userspace.
+13.313s live-config.service
+ 6.693s ldconfig.service
+ 3.220s dev-sr0.device
+ 1.612s polkit.service
+ 1.557s dev-loop0.device
+  968ms lvm2-monitor.service
+  824ms modprobe@drm.service
+  821ms modprobe@nvme_fabrics.service
+  762ms systemd-udev-trigger.service
+  692ms systemd-journald.service
+  575ms modprobe@efi_pstore.service
+  435ms e2scrub_reap.service
+  420ms lightdm.service
+  418ms systemd-tmpfiles-setup-dev-early.service
+  386ms networking.service
+               total        used        free      shared  buff/cache   available
+Mem:            1978         879         415         146         871        1098
+Swap:              0           0           0
+=== TOP PROCESSES BY RSS ===
+    PID   UID USER             RSS %MEM %CPU COMMAND
+   1202  1000 investigator   492616 24.3 76.9 firefox-esr
+   1518  1000 investigator   141980  7.0 3.1 Privileged Cont
+   1359  1000 investigator   114440  5.6 2.3 WebExtensions
+   1396  1000 investigator   106504  5.2 1.2 Isolated Web Co
+   1077     0 root           97624  4.8  5.8 Xorg
+   1107  1000 investigator   77320  3.8  1.1 xfce4-session
+   1449  1000 investigator   74356  3.6  0.3 Web Content
+   1494  1000 investigator   74264  3.6  0.3 Web Content
+   1457  1000 investigator   74240  3.6  0.2 Web Content
+   1315  1000 investigator   45632  2.2  0.2 Socket Process
+   1189  1000 investigator   41752  2.0  0.9 xfdesktop
+   1105  1000 investigator   37660  1.8  2.8 vestara
+   1366  1000 investigator   34152  1.6  0.5 RDD Process
+   1173  1000 investigator   34028  1.6  2.4 xfce4-panel
+   1326  1000 investigator   33112  1.6  0.2 forkserver
+   1491  1000 investigator   32240  1.5  0.1 Utility Process
+   1164  1000 investigator   30580  1.5  4.6 xfwm4
+   1217  1000 investigator   26420  1.3  0.3 wrapper-2.0
+   1212  1000 investigator   23208  1.1  0.2 wrapper-2.0
+   1169  1000 investigator   22976  1.1  0.4 xfsettingsd
+   1178  1000 investigator   22488  1.1  0.2 Thunar
+--- 4. GRAPHICAL DESKTOP, LEAST PRIVILEGE & AUTO-STARTED GUI PROOF ---
+LIGHTDM_STATE=active
+WORKSTATION_USER_SVC=active
+   1057     0 root           lightdm         /usr/sbin/lightdm
+   1077     0 root           Xorg            /usr/lib/xorg/Xorg :0 -seat seat0 -auth /var/run/lightdm/root/:0 -nolisten tcp vt7 -novtswitch
+   1086     0 root           lightdm         lightdm --session-child 15 18
+   1105  1000 investigator   vestara         /usr/bin/python3 -I /usr/bin/vestara workstation --cases-root /cases --port 8484 --no-print-token
+   1107  1000 investigator   xfce4-session   xfce4-session
+   1164  1000 investigator   xfwm4           xfwm4
+   1173  1000 investigator   xfce4-panel     xfce4-panel
+   1189  1000 investigator   xfdesktop       xfdesktop
+   1202  1000 investigator   firefox-esr     /usr/bin/firefox-esr --new-window http://127.0.0.1:8484/
+   1241  1000 investigator   crashhelper     /usr/lib/firefox-esr/crashhelper 1202 9 /tmp/ 11
+   1315  1000 investigator   Socket Process  /usr/lib/firefox-esr/firefox-esr -contentproc -parentBuildID 20261202012535 -prefsHandle 0:26621 -prefMapHandle 1:287987 -sandboxReporter 2 -chrootClient 3 -ipcHandle 4 -initialChannelId {87da2e1d-44fc-4a5c-bf5b-7c75e3b61bfb} -parentPid 1202 -crashHelperPid 1241 -crashHelper 5 -crashReporter 6 -appDir /usr/lib/firefox-esr/browser 1 socket
+   1326  1000 investigator   forkserver      /usr/lib/firefox-esr/firefox-esr -contentproc -ipcHandle 0 -signalPipe 1 -initialChannelId {3affa5e7-5958-44fd-8486-7c06741d956b} -parentPid 1202 -greomni /usr/lib/firefox-esr/omni.ja -appomni /usr/lib/firefox-esr/browser/omni.ja -appDir /usr/lib/firefox-esr/browser 2 forkserver
+   1359  1000 investigator   WebExtensions   /usr/lib/firefox-esr/firefox-esr -contentproc -isForBrowser -prefsHandle 0:27314 -prefMapHandle 1:287987 -jsInitHandle 2:156236 -parentBuildID 20261202012535 -sandboxReporter 3 -chrootClient 4 -ipcHandle 5 -initialChannelId {6c016f0b-e7ff-4a2e-a4e9-8202f46fbd25} -parentPid 1202 -crashHelperPid 1241 -crashHelper 6 -crashReporter 7 -greomni /usr/lib/firefox-esr/omni.ja -appomni /usr/lib/firefox-esr/browser/omni.ja -appDir /usr/lib/firefox-esr/browser 3 tab
+   1366  1000 investigator   RDD Process     /usr/lib/firefox-esr/firefox-esr -contentproc -parentBuildID 20261202012535 -prefsHandle 0:27359 -prefMapHandle 1:287987 -sandboxReporter 2 -chrootClient 3 -ipcHandle 4 -initialChannelId {9829bb45-7d0f-4318-96e2-afc2a730d309} -parentPid 1202 -crashHelperPid 1241 -crashHelper 5 -crashReporter 6 -appDir /usr/lib/firefox-esr/browser 4 rdd
+   1396  1000 investigator   Isolated Web Co /usr/lib/firefox-esr/firefox-esr -contentproc -isForBrowser -prefsHandle 0:26961 -prefMapHandle 1:287987 -jsInitHandle 2:156236 -parentBuildID 20261202012535 -sandboxReporter 3 -chrootClient 4 -ipcHandle 5 -initialChannelId {4262a785-1344-4fa7-a661-6fe8a0ee5b1c} -parentPid 1202 -crashHelperPid 1241 -crashHelper 6 -crashReporter 7 -greomni /usr/lib/firefox-esr/omni.ja -appomni /usr/lib/firefox-esr/browser/omni.ja -appDir /usr/lib/firefox-esr/browser 5 tab
+   1449  1000 investigator   Web Content     /usr/lib/firefox-esr/firefox-esr -contentproc -isForBrowser -prefsHandle 0:41380 -prefMapHandle 1:287987 -jsInitHandle 2:156236 -parentBuildID 20261202012535 -sandboxReporter 3 -chrootClient 4 -ipcHandle 5 -initialChannelId {ff4a515d-3da7-436c-9fcc-3f4d56e76017} -parentPid 1202 -crashHelperPid 1241 -crashHelper 6 -crashReporter 7 -greomni /usr/lib/firefox-esr/omni.ja -appomni /usr/lib/firefox-esr/browser/omni.ja -appDir /usr/lib/firefox-esr/browser 6 tab
+   1457  1000 investigator   Web Content     /usr/lib/firefox-esr/firefox-esr -contentproc -isForBrowser -prefsHandle 0:41380 -prefMapHandle 1:287987 -jsInitHandle 2:156236 -parentBuildID 20261202012535 -sandboxReporter 3 -chrootClient 4 -ipcHandle 5 -initialChannelId {df74a969-69c8-43c3-9f6f-28cc204f7483} -parentPid 1202 -crashHelperPid 1241 -crashHelper 6 -crashReporter 7 -greomni /usr/lib/firefox-esr/omni.ja -appomni /usr/lib/firefox-esr/browser/omni.ja -appDir /usr/lib/firefox-esr/browser 7 tab
+   1491  1000 investigator   Utility Process /usr/lib/firefox-esr/firefox-esr -contentproc -parentBuildID 20261202012535 -sandboxingKind 0 -prefsHandle 0:43572 -prefMapHandle 1:287987 -sandboxReporter 2 -chrootClient 3 -ipcHandle 4 -initialChannelId {5fccee40-5cdf-41e5-9098-e3fe70995051} -parentPid 1202 -crashHelperPid 1241 -crashHelper 5 -crashReporter 6 -appDir /usr/lib/firefox-esr/browser 8 utility
+   1494  1000 investigator   Web Content     /usr/lib/firefox-esr/firefox-esr -contentproc -isForBrowser -prefsHandle 0:41836 -prefMapHandle 1:287987 -jsInitHandle 2:156236 -parentBuildID 20261202012535 -sandboxReporter 3 -chrootClient 4 -ipcHandle 5 -initialChannelId {87b3565b-d08b-4bf2-be3e-613c40e857c6} -parentPid 1202 -crashHelperPid 1241 -crashHelper 6 -crashReporter 7 -greomni /usr/lib/firefox-esr/omni.ja -appomni /usr/lib/firefox-esr/browser/omni.ja -appDir /usr/lib/firefox-esr/browser 9 tab
+   1518  1000 investigator   Privileged Cont /usr/lib/firefox-esr/firefox-esr -contentproc -isForBrowser -prefsHandle 0:43628 -prefMapHandle 1:287987 -jsInitHandle 2:156236 -parentBuildID 20261202012535 -sandboxReporter 3 -chrootClient 4 -ipcHandle 5 -initialChannelId {b1e62776-958b-459d-981a-95361d82cb92} -parentPid 1202 -crashHelperPid 1241 -crashHelper 6 -crashReporter 7 -greomni /usr/lib/firefox-esr/omni.ja -appomni /usr/lib/firefox-esr/browser/omni.ja -appDir /usr/lib/firefox-esr/browser 10 tab
+=== X11 WINDOWS ON DISPLAY :0 ===
+     0x1600001 "Firefox": ("firefox-esr" "Firefox-esr")  10x10+10+10  +10+10
+     0x1000028 "Xfdesktop Manager Selection": ("xfdesktop" "Xfdesktop")  1x1+-100+-100  +-100+-100
+     0x1000001 "xfdesktop": ("xfdesktop" "Xfdesktop")  10x10+10+10  +10+10
+     0xc00001 "xfce4-panel": ("xfce4-panel" "Xfce4-panel")  10x10+10+10  +10+10
+        0xc000ff "xfce4-panel": ("xfce4-panel" "Xfce4-panel")  306x3+0+0  +487+797
+        0xc0000e "xfce4-panel": ("xfce4-panel" "Xfce4-panel")  306x49+0+0  +487+869
+        0xc00003 "xfce4-panel": ("xfce4-panel" "Xfce4-panel")  1280x27+0+0  +0+0
+        0x1600016 "VESTARA OS — Forensic Workstation — Mozilla Firefox": ("Navigator" "firefox-esr")  1280x773+0+0  +0+27
+        0x100002c "Desktop": ("xfdesktop" "Xfdesktop")  1280x800+0+0  +0+0
+--- 5. WORKSTATION AUTH, ZERO-LOG-LEAK & MANUAL REOPEN CHECK ---
+VESTARA_WORKSTATION_READY http://127.0.0.1:8484/
+TOKEN_LEN=64
+JOURNAL_TOKEN_LEAK=NONE_PASS
+GUI_HTML_LOAD=PASS
+GUI_URL_TOKEN_REJECT_400=PASS
+GUI_POST_LOGIN_COOKIE_CSRF=PASS
+Traceback (most recent call last):
+  File "<stdin>", line 30, in <module>
+KeyError: 'kernel_release'
+GUI_CLOSE_AND_MANUAL_REOPEN=PASS
+--- 6. STRICT AUTOMOUNT PREVENTION PROOF (PRE-FORMATTED EVIDENCE DISK) ---
+NAME    SIZE FSTYPE   RO MOUNTPOINT
+loop0 516.7M squashfs  1 /run/live/rootfs/filesystem.squashfs
+sda     4.1G ext4      0 
+sdb     512M           0 
+sdc      32M ext4      0 
+sr0     578M iso9660   1 /run/live/medium
+CASES_DEV=/dev/sdb EVID_DEV=/dev/sdc
+EVID_MOUNTS=NONE
+EVID_PART_MOUNTS=NONE
+AUTOMOUNT_DAEMONS=
+EVID_DISK_SHA256_AFTER_GRAPHICAL_BOOT=8d1ab21fa49d6c7c1d426002ba2354f2a05364168ac641ae5260be6a5c8aceaf
+AUTOMOUNT_PREVENTED=PASS
+--- 7. DOCTOR + F2 KERNEL PROTECTION + E01/RAW/F8/F9/F6 REGRESSION ---
+{
+  "healthy": true,
+  "kernel_release": "6.12.117-vestara",
+  "is_vestara_kernel": true,
+  "e01_runtime_ready": true,
+  "udev_guard_policy": "UDISKS_AUTOMOUNT_SUPPRESSION_ONLY",
+  "production_crypto_available": true,
+  "swap_disabled": true,
+  "native_launcher_ok": true,
+  "native_shim_ok": true
+}
+MANUAL_CASES_MOUNT=PASS
+{
+  "device_name": "sdc",
+  "device_ro": true,
+  "disk_ro": true,
+  "kernel_evidence_locked": true,
+  "parent_disk": "sdc",
+  "protection_state": "KERNEL_EVIDENCE_LOCKED_RO",
+  "sysfs_path": "/sys/block/sdc"
+}
+SYSFS_PROTECTED=1 SYSFS_RO=1
+dd: error writing '/dev/sdc': Operation not permitted
+1+0 records in
+0+0 records out
+0 bytes copied, 0.0324463 s, 0.0 kB/s
+F2_DD_WRITE_RC=1
+EVID_DISK_UNCHANGED_AFTER_WRITE_ATTEMPT=YES
+{
+  "case": {
+    "case_id": "CASE-V030-001",
+    "created_at": "2026-12-18T09:31:41.693634Z",
+    "description": "",
+    "examiner": "V030 Examiner",
+    "key_id": "bd17ac8831f54290",
+    "public_key_hex": "aa3b6b3f219ad5432baa2eb44b774d60810da10b75ee89a9c82140e9f6d70078",
+    "signing_key_fingerprint": "bd17ac8831f5429015addeeff6c8438416c1fc09f77f85f9fdf3f2efb38e9caf",
+    "title": "v0.3.0 Graphical ISO E2E"
+  },
+  "case_dir": "/cases/CASE-V030-001",
+  "signing_key_id": "bd17ac8831f54290",
+  "status": "initialised"
+}
+{
+  "added_at": "2026-12-18T09:31:42.428826Z",
+  "fingerprint_sha256": "bd17ac8831f5429015addeeff6c8438416c1fc09f77f85f9fdf3f2efb38e9caf",
+  "key_id": "bd17ac8831f54290",
+  "label": "V030 Key",
+  "public_key_hex": "aa3b6b3f219ad5432baa2eb44b774d60810da10b75ee89a9c82140e9f6d70078",
+  "status": "TRUSTED"
+}
+ACQ_E01_RC=0
+{
+  "outcome": "VERIFIED_OK",
+  "exit_code": 0,
+  "isolation_mode": "PRIVILEGED_MODE1_MECHANISM_B",
+  "passed": true,
+  "audit_persistence": "CONFIRMED_COMMITTED"
+}
+ACQ_RAW_RC=0
+{
+  "passed": true,
+  "authenticated_custody": true,
+  "custody_mutated": false,
+  "audit_persistence": "READ_ONLY_SKIPPED"
+}
+ISO_V030_VALIDATE_COMPLETE=PASS
+total 12
+drwxr-xr-x 2 investigator investigator 100 Dec 18 09:29 .
+drwx------ 8 investigator investigator 320 Dec 18 09:31 ..
+-rwxr-xr-x 1 investigator investigator 240 Dec 18 09:29 vestara-terminal.desktop
+-rwxr-xr-x 1 investigator investigator 272 Dec 18 09:29 vestara-workstation.desktop
+-rwxr-xr-x 1 investigator investigator 267 Dec 18 09:29 vestara-workstation-token.desktop
