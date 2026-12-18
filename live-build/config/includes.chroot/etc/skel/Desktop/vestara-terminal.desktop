@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Forensic Terminal
+Comment=Open an XFCE terminal with VESTARA CLI and forensic utilities
+Exec=xfce4-terminal
+Icon=utilities-terminal
+Terminal=false
+Categories=System;TerminalEmulator;
+StartupNotify=true

@@ -1,0 +1,298 @@
+#!/usr/bin/python3 -I
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Deterministic VESTARA Forensic Workstation GUI session launcher.
+
+Ensures the local loopback backend (127.0.0.1:<port>) is running via the
+least-privilege systemd user unit (vestara-workstation.service), verifies
+readiness against GET /api/auth/status before opening Firefox ESR to the
+plain loopback URL (NEVER embedding tokens in URLs, argv, or logs), and
+displays an explicit graphical/terminal diagnostic if startup fails.
+"""
+
+from __future__ import annotations
+
+import argparse
+from http.client import HTTPConnection
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import time
+
+
+DEFAULT_HOST = "127.0.0.1"
+DEFAULT_PORT = 8484
+DEFAULT_CASES_ROOT = "/cases"
+DEFAULT_TIMEOUT = 20.0
+SERVICE_NAME = "vestara-workstation.service"
+
+
+def probe_backend_ready(host: str, port: int, *, timeout: float = 1.5) -> tuple[bool, str]:
+    """Return (ready, detail) by probing GET /api/auth/status on loopback."""
+    conn: HTTPConnection | None = None
+    try:
+        conn = HTTPConnection(host, port, timeout=timeout)
+        conn.request("GET", "/api/auth/status", headers={"Host": f"{host}:{port}"})
+        resp = conn.getresponse()
+        body = resp.read(4096).decode("utf-8", errors="replace")
+        if resp.status != 200:
+            return False, f"HTTP {resp.status}: {body[:200]}"
+        parsed = json.loads(body)
+        if isinstance(parsed, dict) and "authenticated" in parsed:
+            return True, "ok"
+        return False, f"Unexpected JSON payload: {body[:200]}"
+    except Exception as exc:
+        return False, f"{type(exc).__name__}: {exc}"
+    finally:
+        if conn is not None:
+            try:
+                conn.close()
+            except Exception:
+                pass
+
+
+def _start_via_systemd_user() -> tuple[bool, str]:
+    systemctl = shutil.which("systemctl")
+    if not systemctl:
+        return False, "systemctl not found"
+    try:
+        proc = subprocess.run(
+            [systemctl, "--user", "start", SERVICE_NAME],
+            capture_output=True,
+            text=True,
+            timeout=10,
+        )
+        if proc.returncode == 0:
+            return True, "started via systemd --user"
+        return False, (proc.stderr or proc.stdout or f"exit {proc.returncode}").strip()
+    except Exception as exc:
+        return False, f"{type(exc).__name__}: {exc}"
+
+
+def _start_fallback_process(cases_root: str, port: int) -> tuple[bool, str]:
+    vestara_bin = shutil.which("vestara") or "/usr/bin/vestara"
+    if not Path(vestara_bin).is_file():
+        return False, f"vestara binary not found at {vestara_bin}"
+    runtime_base = Path(os.environ.get("XDG_RUNTIME_DIR") or f"/tmp/vestara-workstation-{os.geteuid()}")
+    log_dir = runtime_base / "vestara-workstation"
+    try:
+        log_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+        os.chmod(log_dir, 0o700)
+        log_path = log_dir / "fallback-session.log"
+        log_fd = os.open(
+            str(log_path),
+            os.O_WRONLY | os.O_CREAT | os.O_APPEND | getattr(os, "O_NOFOLLOW", 0),
+            0o600,
+        )
+        try:
+            subprocess.Popen(
+                [
+                    vestara_bin,
+                    "workstation",
+                    "--cases-root",
+                    cases_root,
+                    "--port",
+                    str(port),
+                    "--no-print-token",
+                ],
+                stdin=subprocess.DEVNULL,
+                stdout=log_fd,
+                stderr=log_fd,
+                start_new_session=True,
+                close_fds=True,
+            )
+        finally:
+            os.close(log_fd)
+        return True, f"started fallback user process (log: {log_path})"
+    except Exception as exc:
+        return False, f"fallback start failed: {type(exc).__name__}: {exc}"
+
+
+def collect_diagnostics(host: str, port: int, last_error: str, start_note: str) -> str:
+    """Collect safe, secret-free diagnostic details for startup failure reporting."""
+    lines = [
+        f"VESTARA Forensic Workstation failed to become ready on http://{host}:{port}/.",
+        f"Start attempt: {start_note}",
+        f"Last readiness probe error: {last_error}",
+        "",
+    ]
+    systemctl = shutil.which("systemctl")
+    if systemctl:
+        st = subprocess.run(
+            [systemctl, "--user", "status", SERVICE_NAME, "--no-pager"],
+            capture_output=True,
+            text=True,
+            timeout=5,
+        )
+        lines.append("=== systemctl --user status vestara-workstation.service ===")
+        lines.append((st.stdout or st.stderr).strip()[:1500])
+    journalctl = shutil.which("journalctl")
+    if journalctl:
+        jl = subprocess.run(
+            [journalctl, "--user", "-u", SERVICE_NAME, "-n", "25", "--no-pager"],
+            capture_output=True,
+            text=True,
+            timeout=5,
+        )
+        if jl.stdout.strip():
+            lines.append("")
+            lines.append("=== Recent service journal ===")
+            lines.append(jl.stdout.strip()[-1500:])
+    lines.append("")
+    lines.append(
+        "Recovery: open Forensic Terminal and run:\n"
+        f"  systemctl --user restart {SERVICE_NAME}\n"
+        f"  vestara workstation --cases-root {DEFAULT_CASES_ROOT} --port {port}"
+    )
+    return "\n".join(lines)
+
+
+def show_diagnostic_error(message: str) -> None:
+    """Display startup failure dialog in graphical session without losing stderr output."""
+    sys.stderr.write(message + "\n")
+    sys.stderr.flush()
+    if not os.environ.get("DISPLAY") and not os.environ.get("WAYLAND_DISPLAY"):
+        return
+    zenity = shutil.which("zenity")
+    if zenity:
+        try:
+            subprocess.Popen(
+                [
+                    zenity,
+                    "--error",
+                    "--width=680",
+                    "--title=VESTARA Forensic Workstation — Startup Diagnostic",
+                    "--no-markup",
+                    f"--text={message}",
+                ],
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                start_new_session=True,
+            )
+            return
+        except OSError:
+            pass
+    term = shutil.which("xfce4-terminal")
+    if term:
+        try:
+            subprocess.Popen(
+                [
+                    term,
+                    "--title=VESTARA Workstation Startup Diagnostic",
+                    "-H",
+                    "-e",
+                    f"systemctl --user status {SERVICE_NAME} --no-pager",
+                ],
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                start_new_session=True,
+            )
+        except OSError:
+            pass
+
+
+def launch_browser(url: str) -> tuple[bool, str]:
+    """Open the plain local workstation URL in Firefox ESR (never embedding tokens)."""
+    firefox = shutil.which("firefox-esr") or shutil.which("firefox")
+    if firefox:
+        cmd = [firefox, "--new-window", url]
+    else:
+        xdg_open = shutil.which("xdg-open")
+        if not xdg_open:
+            return False, "Neither firefox-esr nor xdg-open is available"
+        cmd = [xdg_open, url]
+    subprocess.Popen(
+        cmd,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        start_new_session=True,
+        close_fds=True,
+    )
+    return True, " ".join(cmd)
+
+
+def wait_for_backend(
+    host: str,
+    port: int,
+    *,
+    timeout: float = DEFAULT_TIMEOUT,
+    poll_interval: float = 0.25,
+) -> tuple[bool, str]:
+    deadline = time.monotonic() + max(0.5, timeout)
+    last_err = "not probed"
+    while True:
+        ok, detail = probe_backend_ready(host, port)
+        if ok:
+            return True, detail
+        last_err = detail
+        if time.monotonic() >= deadline:
+            return False, last_err
+        time.sleep(poll_interval)
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(
+        prog="vestara-workstation-session",
+        description="Start/verify the local VESTARA Workstation backend and open Firefox ESR.",
+    )
+    parser.add_argument("--host", default=DEFAULT_HOST, help="Loopback host (default: 127.0.0.1)")
+    parser.add_argument("--port", type=int, default=DEFAULT_PORT, help="Loopback port (default: 8484)")
+    parser.add_argument("--cases-root", default=DEFAULT_CASES_ROOT, help="Cases root (default: /cases)")
+    parser.add_argument("--timeout", type=float, default=DEFAULT_TIMEOUT, help="Readiness timeout in seconds")
+    parser.add_argument("--autostart", action="store_true", help="Invoked from XDG desktop autostart")
+    parser.add_argument("--check-only", action="store_true", help="Only verify readiness; do not start or open browser")
+    parser.add_argument("--no-browser", action="store_true", help="Ensure backend is ready without launching browser")
+    args = parser.parse_args(argv)
+
+    if args.host not in ("127.0.0.1", "localhost", "::1"):
+        sys.stderr.write(f"ERROR: refusing non-loopback host {args.host!r}\n")
+        return 2
+
+    url = f"http://{args.host}:{args.port}/"
+
+    if args.check_only:
+        ok, detail = probe_backend_ready(args.host, args.port)
+        if ok:
+            print(f"VESTARA_WORKSTATION_READY {url}")
+            return 0
+        sys.stderr.write(f"VESTARA_WORKSTATION_NOT_READY {url}: {detail}\n")
+        return 1
+
+    ready, detail = probe_backend_ready(args.host, args.port)
+    start_note = "already running"
+    if not ready:
+        ok_sd, note_sd = _start_via_systemd_user()
+        if ok_sd:
+            start_note = note_sd
+        else:
+            ok_fb, note_fb = _start_fallback_process(args.cases_root, args.port)
+            start_note = f"systemd user unavailable ({note_sd}); {note_fb}"
+            if not ok_fb:
+                diag = collect_diagnostics(args.host, args.port, detail, start_note)
+                show_diagnostic_error(diag)
+                return 1
+        ready, detail = wait_for_backend(args.host, args.port, timeout=args.timeout)
+
+    if not ready:
+        diag = collect_diagnostics(args.host, args.port, detail, start_note)
+        show_diagnostic_error(diag)
+        return 1
+
+    if args.no_browser:
+        print(f"VESTARA_WORKSTATION_READY {url} ({start_note})")
+        return 0
+
+    ok_br, br_info = launch_browser(url)
+    if not ok_br:
+        show_diagnostic_error(f"VESTARA backend is ready at {url}, but browser launch failed: {br_info}")
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

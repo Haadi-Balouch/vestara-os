@@ -2,22 +2,80 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 #
 # Chroot hook executed inside the live image during `lb build`:
-# 1. Mask swap.target so systemd never activates a swap partition found on an
-#    attached evidence disk.
-# 2. Create /cases with mode 0755 for investigation workspaces.
-# 3. If the custom VESTARA kernel (`*-vestara`) is installed, ensure its
+# 1. Mask swap.target, ssh.service/ssh.socket, udisks2.service, and user-level
+#    gvfs volume-monitor units so neither swap nor removable evidence disks are
+#    ever activated or auto-mounted.
+# 2. Configure graphical Live workstation defaults (LightDM + minimal XFCE4,
+#    user-level vestara-workstation.service, offline Firefox ESR policies, and
+#    trusted /etc/skel desktop launchers + XFCE automount-off settings).
+# 3. Create /cases with mode 0755 for investigation workspaces.
+# 4. If the custom VESTARA kernel (`*-vestara`) is installed, ensure its
 #    initramfs is generated with live-boot hooks and make it the sole kernel
 #    in /boot so syslinux/GRUB boots `-vestara` by default.
-# 4. Run non-destructive sanity verification of installed vestara-tools native
+# 5. Run non-destructive sanity verification of installed vestara-tools native
 #    binaries and isolated private Python tree.
 
 set -e
 
+# ---- 1. Service masking (zero swap, zero SSH daemon, zero automount daemons) -
 systemctl mask swap.target || true
 systemctl mask ssh.service ssh.socket || true
+systemctl mask udisks2.service || true
+
+mkdir -p /etc/systemd/user
+for unit in \
+    gvfs-daemon.service \
+    gvfs-udisks2-volume-monitor.service \
+    gvfs-gphoto2-volume-monitor.service \
+    gvfs-mtp-volume-monitor.service \
+    gvfs-afc-volume-monitor.service \
+    gvfs-goa-volume-monitor.service; do
+    ln -sf /dev/null "/etc/systemd/user/${unit}"
+done
+
+# Disable any stray volume-manager autostart entries if present
+for autostart in /etc/xdg/autostart/*volman*.desktop /etc/xdg/autostart/*udisks*.desktop; do
+    if [ -f "$autostart" ]; then
+        printf '\nHidden=true\n' >> "$autostart"
+    fi
+done
+
+# ---- 2. Graphical workstation & least-privilege user service wiring ----------
+if systemctl list-unit-files lightdm.service >/dev/null 2>&1; then
+    systemctl set-default graphical.target || true
+    systemctl enable lightdm.service || true
+fi
+
+if [ -f /usr/lib/systemd/user/vestara-workstation.service ]; then
+    mkdir -p /etc/systemd/user/default.target.wants
+    ln -sf /usr/lib/systemd/user/vestara-workstation.service \
+        /etc/systemd/user/default.target.wants/vestara-workstation.service
+fi
+
+# Mirror system XFCE automount-off XML policies into /etc/skel for new live user
+if [ -d /etc/xdg/xfce4/xfconf/xfce-perchannel-xml ]; then
+    mkdir -p /etc/skel/.config/xfce4/xfconf/xfce-perchannel-xml
+    cp -f /etc/xdg/xfce4/xfconf/xfce-perchannel-xml/*.xml \
+        /etc/skel/.config/xfce4/xfconf/xfce-perchannel-xml/
+fi
+
+# Ensure desktop launchers in /etc/skel/Desktop are executable (trusted by XFCE)
+if [ -d /etc/skel/Desktop ]; then
+    chmod 0755 /etc/skel/Desktop/*.desktop 2>/dev/null || true
+fi
+
+# Wire offline Firefox ESR enterprise policy into distribution/ as well as /etc/firefox-esr/
+if [ -f /etc/firefox-esr/policies/policies.json ] && [ -d /usr/lib/firefox-esr ]; then
+    mkdir -p /usr/lib/firefox-esr/distribution
+    ln -sf /etc/firefox-esr/policies/policies.json \
+        /usr/lib/firefox-esr/distribution/policies.json
+fi
+
+# ---- 3. Investigation workspace mount point ----------------------------------
 mkdir -p /cases
 chmod 0755 /cases
 
+# ---- 4. Custom VESTARA kernel initramfs & sole-kernel enforcement ------------
 for vmlinuz in /boot/vmlinuz-*-vestara; do
     if [ -f "$vmlinuz" ]; then
         kver="${vmlinuz#/boot/vmlinuz-}"
@@ -37,7 +95,7 @@ for vmlinuz in /boot/vmlinuz-*-vestara; do
     fi
 done
 
-# Non-destructive chroot sanity check for vestara-tools native artifacts & Python tree.
+# ---- 5. Non-destructive chroot sanity check for vestara-tools ----------------
 if [ -d /usr/lib/vestara ]; then
     for bin in /usr/lib/vestara/libvestara_ewf_shim.so /usr/lib/vestara/vestara_ewf_sandbox_launcher; do
         if [ ! -f "$bin" ] || [ -L "$bin" ]; then

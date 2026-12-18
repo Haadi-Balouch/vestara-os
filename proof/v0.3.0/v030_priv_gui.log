@@ -1,0 +1,16 @@
+test_01_loopback_only_bind_enforced (tests.unit.test_workstation_gui.TestWorkstationGuiEndToEndAndSecurity.test_01_loopback_only_bind_enforced) ... ok
+test_02_full_workstation_workflow_and_security_controls (tests.unit.test_workstation_gui.TestWorkstationGuiEndToEndAndSecurity.test_02_full_workstation_workflow_and_security_controls) ... ok
+test_03_strict_json_boolean_validation_rejects_non_booleans (tests.unit.test_workstation_gui.TestWorkstationGuiEndToEndAndSecurity.test_03_strict_json_boolean_validation_rejects_non_booleans) ... ok
+test_04_local_user_authorization_boundary_and_unprivileged_client_denial (tests.unit.test_workstation_gui.TestWorkstationGuiEndToEndAndSecurity.test_04_local_user_authorization_boundary_and_unprivileged_client_denial)
+Prove loopback alone grants zero API access; verify both token auth & peer-UID denial. ... ok
+test_05_privileged_linux_root_server_blocks_real_nobody_uid_65534_client (tests.unit.test_workstation_gui.TestWorkstationGuiEndToEndAndSecurity.test_05_privileged_linux_root_server_blocks_real_nobody_uid_65534_client)
+Real multi-user Linux proof: root-run workstation blocks actual UID 65534 (nobody) process. ... ok
+test_06_tcp_peer_uid_parser_rejects_stale_non_established_and_ambiguous_sockets (tests.unit.test_workstation_gui.TestWorkstationGuiEndToEndAndSecurity.test_06_tcp_peer_uid_parser_rejects_stale_non_established_and_ambiguous_sockets)
+Prove /proc/net/tcp peer-UID parser requires ESTABLISHED (01), inode correlation, and zero ambiguity. ... ok
+test_07_session_idle_timeout_and_max_lifetime_expiry (tests.unit.test_workstation_gui.TestWorkstationGuiEndToEndAndSecurity.test_07_session_idle_timeout_and_max_lifetime_expiry)
+Prove authenticated sessions expire cleanly on both idle timeout and absolute max lifetime. ... ok
+
+----------------------------------------------------------------------
+Ran 7 tests in 6.475s
+
+OK

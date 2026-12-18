@@ -1547,6 +1547,18 @@ class _VestaraWorkstationHTTPServer(ThreadingHTTPServer):
             super().server_close()
 
 
+def _validate_positive_finite_timeout(value: Any, field_name: str) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ValueError(f"{field_name} must be a finite positive number")
+    try:
+        numeric = float(value)
+    except OverflowError as exc:
+        raise ValueError(f"{field_name} must be a finite positive number") from exc
+    if not math.isfinite(numeric) or numeric <= 0:
+        raise ValueError(f"{field_name} must be a finite positive number")
+    return numeric
+
+
 def create_workstation_server(
     case_dir: Path | str | None = None,
     *,
@@ -1573,20 +1585,12 @@ def create_workstation_server(
     """
     if type(read_only) is not bool:
         raise ValueError(f"read_only must be a bool, got {type(read_only).__name__}")
-    if (
-        isinstance(session_idle_timeout_seconds, bool)
-        or not isinstance(session_idle_timeout_seconds, (int, float))
-        or not math.isfinite(session_idle_timeout_seconds)
-        or session_idle_timeout_seconds <= 0
-    ):
-        raise ValueError("session_idle_timeout_seconds must be a finite positive number")
-    if (
-        isinstance(session_max_lifetime_seconds, bool)
-        or not isinstance(session_max_lifetime_seconds, (int, float))
-        or not math.isfinite(session_max_lifetime_seconds)
-        or session_max_lifetime_seconds <= 0
-    ):
-        raise ValueError("session_max_lifetime_seconds must be a finite positive number")
+    idle_timeout = _validate_positive_finite_timeout(
+        session_idle_timeout_seconds, "session_idle_timeout_seconds"
+    )
+    max_lifetime = _validate_positive_finite_timeout(
+        session_max_lifetime_seconds, "session_max_lifetime_seconds"
+    )
     if host not in ("127.0.0.1", "localhost", "::1"):
         raise ValueError(
             f"VESTARA workstation must bind only to loopback (127.0.0.1), refused host={host!r}"
@@ -1639,8 +1643,8 @@ def create_workstation_server(
         auth_token_file=token_file,
         allowed_client_uids=eff_allowed_uids,
         peer_uid_resolver=_peer_uid_resolver,
-        session_idle_timeout_seconds=float(session_idle_timeout_seconds),
-        session_max_lifetime_seconds=float(session_max_lifetime_seconds),
+        session_idle_timeout_seconds=idle_timeout,
+        session_max_lifetime_seconds=max_lifetime,
     )
     atexit.register(state.cleanup_auth_token_file)
 

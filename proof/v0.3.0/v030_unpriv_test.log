@@ -1,0 +1,377 @@
+cd vestara && unset VESTARA_ALLOW_TEST_CRYPTO && PYTHONPATH=src python3 -m unittest discover -s tests/unit -p "test_*.py" -v
+test_01_r6_exact_revision24_six_term_formula_and_phase1_calibration_parity (test_capacity_planner.TestCapacityFormulaAndBoundaries.test_01_r6_exact_revision24_six_term_formula_and_phase1_calibration_parity) ... ok
+test_02_r6_abort_vs_zero_continue_checkerboard_and_cap (test_capacity_planner.TestCapacityFormulaAndBoundaries.test_02_r6_abort_vs_zero_continue_checkerboard_and_cap) ... ok
+test_03_r5_r11_ewf1_error2_range_boundary_and_total_media_sectors_validation (test_capacity_planner.TestCapacityFormulaAndBoundaries.test_03_r5_r11_ewf1_error2_range_boundary_and_total_media_sectors_validation) ... ok
+test_04_r11_hard_enforcement_zero_continue_512_and_4096_sector_boundaries (test_capacity_planner.TestCapacityFormulaAndBoundaries.test_04_r11_hard_enforcement_zero_continue_512_and_4096_sector_boundaries) ... ok
+test_05_r6_r8_fs_rounding_vfat_limits_strict_types_and_envelope_warnings (test_capacity_planner.TestCapacityFormulaAndBoundaries.test_05_r6_r8_fs_rounding_vfat_limits_strict_types_and_envelope_warnings) ... ok
+test_09_r6_exact_formula_512_vs_4096_sectors_and_non_32kib_chunk_rejection (test_capacity_planner.TestCapacityFormulaAndBoundaries.test_09_r6_exact_formula_512_vs_4096_sectors_and_non_32kib_chunk_rejection) ... ok
+test_06_r8_invalid_statvfs_f_bsize_zero_f_blocks_and_overflow (test_capacity_planner.TestDestinationCapacityValidation.test_06_r8_invalid_statvfs_f_bsize_zero_f_blocks_and_overflow) ... ok
+test_07_r8_r12_r14_ro_bind_mount_volatile_pathname_swap_and_exact_shortfall (test_capacity_planner.TestDestinationCapacityValidation.test_07_r8_r12_r14_ro_bind_mount_volatile_pathname_swap_and_exact_shortfall) ... ok
+test_08_linux_native_unprivileged_destination_capacity_check (test_capacity_planner.TestDestinationCapacityValidation.test_08_linux_native_unprivileged_destination_capacity_check) ... ok
+test_c1_linux_separate_process_sigkill_after_commit_recovers_committed (test_commit_recovery.TestConcurrencyAndSeparateProcessSigkill.test_c1_linux_separate_process_sigkill_after_commit_recovers_committed)
+Separate child process executes Barriers 1-4 -> publishes COMMIT_INTENT.json -> ... ok
+test_r5_concurrent_dual_recovery_processes_converge_without_duplication (test_commit_recovery.TestConcurrencyAndSeparateProcessSigkill.test_r5_concurrent_dual_recovery_processes_converge_without_duplication) ... ok
+test_r8_linux_recovery_and_reconcile_reject_symlinked_evidence_dir (test_commit_recovery.TestConcurrencyAndSeparateProcessSigkill.test_r8_linux_recovery_and_reconcile_reject_symlinked_evidence_dir)
+Verifies recover_interrupted_acquisitions() and reconcile_commit_state() refuse ... ok
+test_b1_every_single_one_of_33_evidence_items_columns_reconciled_exactly (test_commit_recovery.TestCryptographicBindingE1E2AndB1.test_b1_every_single_one_of_33_evidence_items_columns_reconciled_exactly) ... ok
+test_e1_custody_head_drift_guard_rolls_back_cleanly (test_commit_recovery.TestCryptographicBindingE1E2AndB1.test_e1_custody_head_drift_guard_rolls_back_cleanly) ... ok
+test_e1_independent_custody_field_mutations_and_resigned_trusted_substitution (test_commit_recovery.TestCryptographicBindingE1E2AndB1.test_e1_independent_custody_field_mutations_and_resigned_trusted_substitution)
+E1: Mutates each of the 8 custody_journal fields independently AND proves that even ... ok
+test_e2_dual_tamper_sqlite_and_intent_defeated_by_authenticated_manifest_digest (test_commit_recovery.TestCryptographicBindingE1E2AndB1.test_e2_dual_tamper_sqlite_and_intent_defeated_by_authenticated_manifest_digest)
+E2: Mutates every previously unbound evidence_items column AND evidence_segments ... ok
+test_d1_happy_path_permanent_intent_and_repeated_recovery (test_commit_recovery.TestHappyPathAndPermanentIntent.test_d1_happy_path_permanent_intent_and_repeated_recovery) ... ok
+test_degraded_read_error_commit_reconciles_cleanly (test_commit_recovery.TestHappyPathAndPermanentIntent.test_degraded_read_error_commit_reconciles_cleanly) ... ok
+test_r6_wal_checkpoint_busy_warns_while_preserving_committed (test_commit_recovery.TestHappyPathAndPermanentIntent.test_r6_wal_checkpoint_busy_warns_while_preserving_committed) ... ok
+test_b2_non_utc_checkpoint_and_custody_timestamp_rejected (test_commit_recovery.TestStateMatrixB3B4B6AndFailureInjection.test_b2_non_utc_checkpoint_and_custody_timestamp_rejected) ... ok
+test_b3_nonce_quarantine_discovery_enospc_and_unrecorded_split_brain (test_commit_recovery.TestStateMatrixB3B4B6AndFailureInjection.test_b3_nonce_quarantine_discovery_enospc_and_unrecorded_split_brain) ... ok
+test_b4_d2_additional_rows_dual_manifest_conflict_and_f_cp3_f_cp5 (test_commit_recovery.TestStateMatrixB3B4B6AndFailureInjection.test_b4_d2_additional_rows_dual_manifest_conflict_and_f_cp3_f_cp5) ... ok
+test_b4_exhaustive_orphaned_and_inconsistent_matrix_cases (test_commit_recovery.TestStateMatrixB3B4B6AndFailureInjection.test_b4_exhaustive_orphaned_and_inconsistent_matrix_cases) ... ok
+test_b6_post_commit_intent_tampering_deletion_and_on_disk_scope_clarification (test_commit_recovery.TestStateMatrixB3B4B6AndFailureInjection.test_b6_post_commit_intent_tampering_deletion_and_on_disk_scope_clarification) ... ok
+test_c2_scenario_a_open_start_no_artifacts_and_d2_indeterminate_reconcile (test_commit_recovery.TestStateMatrixB3B4B6AndFailureInjection.test_c2_scenario_a_open_start_no_artifacts_and_d2_indeterminate_reconcile) ... ok
+test_f_cp4a_f_cp4b_and_d5_post_unlink_dir_fsync_crash_recovery (test_commit_recovery.TestStateMatrixB3B4B6AndFailureInjection.test_f_cp4a_f_cp4b_and_d5_post_unlink_dir_fsync_crash_recovery) ... ok
+test_r7_inconsistent_failure_custody_records_fail_closed (test_commit_recovery.TestStateMatrixB3B4B6AndFailureInjection.test_r7_inconsistent_failure_custody_records_fail_closed) ... ok
+test_c3_d3_strict_int_rejects_bool_and_float (test_durability_barriers.TestAtomicMarkersAndManifestChecks.test_c3_d3_strict_int_rejects_bool_and_float) ... ok
+test_d5_linux_marker_temp_uses_o_cloexec_and_rejects_symlink_marker (test_durability_barriers.TestAtomicMarkersAndManifestChecks.test_d5_linux_marker_temp_uses_o_cloexec_and_rejects_symlink_marker) ... ok
+test_e1_and_e2_self_consistency_rejected_on_marker_validation (test_durability_barriers.TestAtomicMarkersAndManifestChecks.test_e1_and_e2_self_consistency_rejected_on_marker_validation) ... ok
+test_r2_no_overwrite_reuse_conflict_and_corrupt_preserved (test_durability_barriers.TestAtomicMarkersAndManifestChecks.test_r2_no_overwrite_reuse_conflict_and_corrupt_preserved) ... ok
+test_b5_barrier1_rejects_empty_and_subdir_before_fsync (test_durability_barriers.TestBarriersAndPromotion.test_b5_barrier1_rejects_empty_and_subdir_before_fsync) ... ok
+test_b5_linux_barrier1_flags_cloexec_symlink_and_fifo (test_durability_barriers.TestBarriersAndPromotion.test_b5_linux_barrier1_flags_cloexec_symlink_and_fifo) ... ok
+test_barrier_order_1_to_4_and_promotion (test_durability_barriers.TestBarriersAndPromotion.test_barrier_order_1_to_4_and_promotion) ... ok
+test_r1_race_against_empty_final_dir_rejected (test_durability_barriers.TestBarriersAndPromotion.test_r1_race_against_empty_final_dir_rejected) ... ok
+test_r1_unsupported_renameat2_fails_closed (test_durability_barriers.TestBarriersAndPromotion.test_r1_unsupported_renameat2_fails_closed) ... ok
+test_b3_split_brain_quarantine_creates_deterministic_nonce_sibling (test_durability_barriers.TestLocksQuarantineAndTempCleanup.test_b3_split_brain_quarantine_creates_deterministic_nonce_sibling) ... ok
+test_d4_linux_at_fork_closes_tracked_lock_fd (test_durability_barriers.TestLocksQuarantineAndTempCleanup.test_d4_linux_at_fork_closes_tracked_lock_fd) ... ok
+test_d4_linux_duplicated_fd_sigkill_retains_flock_until_child_exits (test_durability_barriers.TestLocksQuarantineAndTempCleanup.test_d4_linux_duplicated_fd_sigkill_retains_flock_until_child_exits)
+Deliberately duplicates lock.fd (untracked by at-fork callback), forks a child ... ok
+test_r3_temp_cleanup_requires_held_lock_and_lock_not_unlinked (test_durability_barriers.TestLocksQuarantineAndTempCleanup.test_r3_temp_cleanup_requires_held_lock_and_lock_not_unlinked) ... ok
+test_r8_linux_symlinked_evidence_dir_rejected_without_touching_external_target (test_durability_barriers.TestLocksQuarantineAndTempCleanup.test_r8_linux_symlinked_evidence_dir_rejected_without_touching_external_target)
+Makes case/evidence a symlink to an external directory and verifies that ... ok
+test_evidence_id_validation_and_bijective_parsing (test_durability_barriers.TestValidationAndNaming.test_evidence_id_validation_and_bijective_parsing) ... ok
+test_strict_iso_utc_validation_b2 (test_durability_barriers.TestValidationAndNaming.test_strict_iso_utc_validation_b2) ... ok
+test_cli_raw_rejects_e01_flags_and_fallback_requires_explicit_confirmation (test_e01_acquisition_orchestration.TestCliGuardsAndDegradedFallbackPolicy.test_cli_raw_rejects_e01_flags_and_fallback_requires_explicit_confirmation) ... ok
+test_cli_verify_rejects_image_override_for_e01_and_case_recover_exit_codes (test_e01_acquisition_orchestration.TestCliGuardsAndDegradedFallbackPolicy.test_cli_verify_rejects_image_override_for_e01_and_case_recover_exit_codes) ... ok
+test_missing_or_modified_commit_intent_and_sqlite_corruption_rules (test_e01_acquisition_orchestration.TestConditionalVerifySchemaAndPostVerifyReconciliation.test_missing_or_modified_commit_intent_and_sqlite_corruption_rules) ... [VESTARA-VERIFY:IMMUTABLE_BASELINE_CORRUPTED] {"diagnostics": ["IMMUTABLE_BASELINE_CORRUPTED: 1 immutable SQLite mismatch(es) against authenticated EVIDENCE_ACQUIRED* baseline; refusing verification audit write (zero DB/custody mutation, recovery required)", "SQLITE_CUSTODY_MISMATCH evidence_segments[1].sha256: db='ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff' != signed_custody='b8ef9c67d76fb3c87bbf50568e8941b571aee04a0d71d6e8b4dbd6dc6062c7f0'"], "evidence_id": "EV-SQLTAMP", "mismatches": [{"category": "SQLITE_CUSTODY_MISMATCH", "detail": "db='ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff' != signed_custody='b8ef9c67d76fb3c87bbf50568e8941b571aee04a0d71d6e8b4dbd6dc6062c7f0'", "subject": "evidence_segments[1].sha256"}]}
+ok
+test_schema_validator_rejects_contradictory_unsorted_duplicate_and_extra_keys (test_e01_acquisition_orchestration.TestConditionalVerifySchemaAndPostVerifyReconciliation.test_schema_validator_rejects_contradictory_unsorted_duplicate_and_extra_keys) ... ok
+test_valid_pass_pass_with_errors_and_tamper_reconcile_committed (test_e01_acquisition_orchestration.TestConditionalVerifySchemaAndPostVerifyReconciliation.test_valid_pass_pass_with_errors_and_tamper_reconcile_committed) ... ok
+test_ewf1_extension_sequence_and_overflow (test_e01_acquisition_orchestration.TestEwf1SegmentNamingAndInventory.test_ewf1_extension_sequence_and_overflow) ... ok
+test_staging_inventory_rejects_empty_subdir_and_symlink (test_e01_acquisition_orchestration.TestEwf1SegmentNamingAndInventory.test_staging_inventory_rejects_empty_subdir_and_symlink) ... ok
+test_validate_contiguous_segment_sets_and_rejections (test_e01_acquisition_orchestration.TestEwf1SegmentNamingAndInventory.test_validate_contiguous_segment_sets_and_rejections) ... ok
+test_f1_01_string_heuristic_symbols_removed_from_e01_verify (test_e01_acquisition_orchestration.TestF1TamperClassificationAndRealNonMutation.test_f1_01_string_heuristic_symbols_removed_from_e01_verify) ... ok
+test_f1_02_operational_worker_exceptions_zero_mutation_real_sqlite (test_e01_acquisition_orchestration.TestF1TamperClassificationAndRealNonMutation.test_f1_02_operational_worker_exceptions_zero_mutation_real_sqlite) ... ok
+test_f1_03_stage5a_private_snapshot_and_fail_closed_dispatch_zero_mutation_real_sqlite (test_e01_acquisition_orchestration.TestF1TamperClassificationAndRealNonMutation.test_f1_03_stage5a_private_snapshot_and_fail_closed_dispatch_zero_mutation_real_sqlite) ... ok
+test_f1_04_genuine_integrity_mismatches_commit_tamper_audit_real_sqlite (test_e01_acquisition_orchestration.TestF1TamperClassificationAndRealNonMutation.test_f1_04_genuine_integrity_mismatches_commit_tamper_audit_real_sqlite) ... ok
+test_fcp2_dual_db_and_pending_marker_failure_never_undoes_quarantine_and_recovers (test_e01_acquisition_orchestration.TestFcp2AndPhase3cOwnershipBoundaries.test_fcp2_dual_db_and_pending_marker_failure_never_undoes_quarantine_and_recovers) ... [VESTARA-FCP2:DB_AND_PENDING_MARKER_FAILED] {"db_error": "OperationalError: disk I/O error", "evidence_id": "EV-DUALFAIL", "marker_error": "OSError: [Errno 28] No space left", "originating_error": "RuntimeError: boom", "quarantined_relpath": "evidence/EV-DUALFAIL.e01.incomplete"}
+ok
+test_fcp2_quarantine_failure_never_deletes_nonempty_staging_and_recovers (test_e01_acquisition_orchestration.TestFcp2AndPhase3cOwnershipBoundaries.test_fcp2_quarantine_failure_never_deletes_nonempty_staging_and_recovers) ... [VESTARA-FCP2:QUARANTINE_AND_DB_FAILED] {"db_error": "OperationalError: database is locked", "evidence_id": "EV-QFAIL", "originating_error": "RuntimeError: boom", "quarantine_error": "OSError: [Errno 28] No space left on device", "retained_staging_relpath": "evidence/.staging.EV-QFAIL.e01"}
+ok
+test_post_delegation_phase3c_errors_never_invoke_fcp2_or_mutate_fs (test_e01_acquisition_orchestration.TestFcp2AndPhase3cOwnershipBoundaries.test_post_delegation_phase3c_errors_never_invoke_fcp2_or_mutate_fs)
+Proves strict non-overlapping ownership once commit_evidence_durable() is called. ... ok
+test_e01_f1_native_stage5a_and_operational_non_mutation (test_e01_acquisition_orchestration.TestNativeLinuxE01EndToEnd.test_e01_f1_native_stage5a_and_operational_non_mutation)
+Native Debian 13 proof: real Stage 5a private-snapshot failures & operational errors ... ok
+test_e01_t03_full_pipeline_external_ewfverify_and_adversarial_verification (test_e01_acquisition_orchestration.TestNativeLinuxE01EndToEnd.test_e01_t03_full_pipeline_external_ewfverify_and_adversarial_verification) ... ok
+test_e01_t04_sigkill_crash_recovery_fcp1_fcp2_fcp3_and_cli_recover (test_e01_acquisition_orchestration.TestNativeLinuxE01EndToEnd.test_e01_t04_sigkill_crash_recovery_fcp1_fcp2_fcp3_and_cli_recover) ... ok
+test_e01_t01_protected_loop_device_and_end_to_end_cli (test_e01_acquisition_orchestration.TestPrivilegedLinuxBlockDeviceAndDmError.test_e01_t01_protected_loop_device_and_end_to_end_cli) ... skipped 'Privileged Linux Mode 1 block-device (/dev/loop* + dm-error) tests require sudo/root'
+test_e01_t02_real_dmsetup_dm_error_target (test_e01_acquisition_orchestration.TestPrivilegedLinuxBlockDeviceAndDmError.test_e01_t02_real_dmsetup_dm_error_target) ... skipped 'Privileged Linux Mode 1 block-device (/dev/loop* + dm-error) tests require sudo/root'
+test_mid_acquisition_source_safety_drift_gates_2a_and_4 (test_e01_acquisition_orchestration.TestPrivilegedLinuxBlockDeviceAndDmError.test_mid_acquisition_source_safety_drift_gates_2a_and_4)
+Proves Gates 2a (zero side effects) and Gate 4 (F-CP2 quarantine, never promotes). ... skipped 'Privileged Linux Mode 1 block-device (/dev/loop* + dm-error) tests require sudo/root'
+test_p1_gate2b_source_dest_collision_aborts_before_first_source_read (test_e01_acquisition_orchestration.TestRevision2Fcp2GatesAndDirectIoRegressions.test_p1_gate2b_source_dest_collision_aborts_before_first_source_read)
+Revision 2 P1 #2 (Gate 2b): source/destination collision after Gate 2a aborts ... ok
+test_p1_gate3_periodic_source_dest_collision_aborts_midstream_into_fcp2 (test_e01_acquisition_orchestration.TestRevision2Fcp2GatesAndDirectIoRegressions.test_p1_gate3_periodic_source_dest_collision_aborts_midstream_into_fcp2)
+Revision 2 P1 #2 (Gate 3): mid-stream source/destination collision aborts at the ... ok
+test_p1_staging_creation_failures_enter_fcp2_and_gate2a_retains_zero_side_effects (test_e01_acquisition_orchestration.TestRevision2Fcp2GatesAndDirectIoRegressions.test_p1_staging_creation_failures_enter_fcp2_and_gate2a_retains_zero_side_effects)
+Revision 2 P1 #1: Staging directory creation & parent fsync are strictly inside F-CP2, ... ok
+test_p2_o_direct_preadv_eopnotsupp_falls_back_to_buffered_and_preserves_eio (test_e01_acquisition_orchestration.TestRevision2Fcp2GatesAndDirectIoRegressions.test_p2_o_direct_preadv_eopnotsupp_falls_back_to_buffered_and_preserves_eio)
+Revision 2 P2 #3: O_DIRECT read-time EOPNOTSUPP clears O_DIRECT via fcntl(F_SETFL) and ... ok
+test_p1_immutable_evidence_items_modification_between_stage2b_and_audit_returns_indeterminate (test_e01_acquisition_orchestration.TestRevision3AuditImmutableRevalidationAndSegmentIdentity.test_p1_immutable_evidence_items_modification_between_stage2b_and_audit_returns_indeterminate)
+Revision 3 P1: External SQLite writer mutating an immutable `evidence_items` field ... [VESTARA-VERIFY:IMMUTABLE_BASELINE_DRIFT] {"diagnostics": ["Immutable SQLite evidence records do not match authenticated acquisition baseline inside BEGIN IMMEDIATE: live_mismatches=[{'category': 'SQLITE_CUSTODY_MISMATCH', 'subject': 'evidence_items.label', 'detail': \"db='EXTERNALLY-TAMPERED-LABEL' != signed_custody='Test E01 Evidence'\"}]"], "evidence_id": "EV-R3-ITEM"}
+[VESTARA-VERIFY:IMMUTABLE_BASELINE_DRIFT] {"diagnostics": ["Immutable SQLite evidence records do not match authenticated acquisition baseline inside BEGIN IMMEDIATE: live_mismatches=[{'category': 'SQLITE_CUSTODY_MISMATCH', 'subject': 'evidence_items.label', 'detail': \"db='EXTERNALLY-TAMPERED-LABEL' != signed_custody='Test E01 Evidence'\"}]"], "evidence_id": "EV-R3-ITEM"}
+[VESTARA-VERIFY:IMMUTABLE_BASELINE_DRIFT] {"diagnostics": ["Immutable SQLite evidence records do not match authenticated acquisition baseline inside BEGIN IMMEDIATE: live_mismatches=[{'category': 'SQLITE_CUSTODY_MISMATCH', 'subject': 'evidence_items.label', 'detail': \"db='EXTERNALLY-TAMPERED-LABEL' != signed_custody='Test E01 Evidence'\"}]"], "evidence_id": "EV-R3-ITEM"}
+[VESTARA-VERIFY:IMMUTABLE_BASELINE_DRIFT] {"diagnostics": ["Immutable SQLite evidence records do not match authenticated acquisition baseline inside BEGIN IMMEDIATE: live_mismatches=[{'category': 'SQLITE_CUSTODY_MISMATCH', 'subject': 'evidence_items.label', 'detail': \"db='EXTERNALLY-TAMPERED-LABEL' != signed_custody='Test E01 Evidence'\"}]"], "evidence_id": "EV-R3-ITEM"}
+ok
+test_p1_immutable_evidence_segments_modification_between_stage2b_and_audit_returns_indeterminate (test_e01_acquisition_orchestration.TestRevision3AuditImmutableRevalidationAndSegmentIdentity.test_p1_immutable_evidence_segments_modification_between_stage2b_and_audit_returns_indeterminate)
+Revision 3 P1: External SQLite writer mutating an immutable `evidence_segments` field ... [VESTARA-VERIFY:IMMUTABLE_BASELINE_DRIFT] {"diagnostics": ["Immutable SQLite evidence records do not match authenticated acquisition baseline inside BEGIN IMMEDIATE: live_mismatches=[{'category': 'SQLITE_CUSTODY_MISMATCH', 'subject': 'evidence_segments[2].sha256', 'detail': \"db='eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee' != signed_custody='b384408f7057338e57d64d38b0de710724b2387fc97445ae7731d4fcaed7064e'\"}]"], "evidence_id": "EV-R3-SEGMOD"}
+[VESTARA-VERIFY:IMMUTABLE_BASELINE_DRIFT] {"diagnostics": ["Immutable SQLite evidence records do not match authenticated acquisition baseline inside BEGIN IMMEDIATE: live_mismatches=[{'category': 'SQLITE_CUSTODY_MISMATCH', 'subject': 'evidence_segments[2].sha256', 'detail': \"db='eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee' != signed_custody='b384408f7057338e57d64d38b0de710724b2387fc97445ae7731d4fcaed7064e'\"}]"], "evidence_id": "EV-R3-SEGMOD"}
+ok
+test_p1_segment_deletion_or_insertion_between_stage2b_and_audit_returns_indeterminate (test_e01_acquisition_orchestration.TestRevision3AuditImmutableRevalidationAndSegmentIdentity.test_p1_segment_deletion_or_insertion_between_stage2b_and_audit_returns_indeterminate)
+Revision 3 P1: Deleting or inserting an `evidence_segments` row between Stage 2b and ... [VESTARA-VERIFY:IMMUTABLE_BASELINE_DRIFT] {"diagnostics": ["Immutable SQLite evidence records do not match authenticated acquisition baseline inside BEGIN IMMEDIATE: live_mismatches=[{'category': 'SQLITE_CUSTODY_MISMATCH', 'subject': 'evidence_segments.count', 'detail': 'db=1 != signed_custody=2'}]"], "evidence_id": "EV-R3-SEGCNT"}
+[VESTARA-VERIFY:IMMUTABLE_BASELINE_DRIFT] {"diagnostics": ["Immutable SQLite evidence records do not match authenticated acquisition baseline inside BEGIN IMMEDIATE: live_mismatches=[{'category': 'SQLITE_CUSTODY_MISMATCH', 'subject': 'evidence_segments.count', 'detail': 'db=1 != signed_custody=2'}]"], "evidence_id": "EV-R3-SEGCNT"}
+[VESTARA-VERIFY:IMMUTABLE_BASELINE_DRIFT] {"diagnostics": ["Immutable SQLite evidence records do not match authenticated acquisition baseline inside BEGIN IMMEDIATE: live_mismatches=[{'category': 'SQLITE_CUSTODY_MISMATCH', 'subject': 'evidence_segments.count', 'detail': 'db=3 != signed_custody=2'}]"], "evidence_id": "EV-R3-SEGCNT"}
+[VESTARA-VERIFY:IMMUTABLE_BASELINE_DRIFT] {"diagnostics": ["Immutable SQLite evidence records do not match authenticated acquisition baseline inside BEGIN IMMEDIATE: live_mismatches=[{'category': 'SQLITE_CUSTODY_MISMATCH', 'subject': 'evidence_segments.count', 'detail': 'db=3 != signed_custody=2'}]"], "evidence_id": "EV-R3-SEGCNT"}
+ok
+test_p1_segment_index_alteration_same_row_count_between_stage2b_and_audit_returns_indeterminate (test_e01_acquisition_orchestration.TestRevision3AuditImmutableRevalidationAndSegmentIdentity.test_p1_segment_index_alteration_same_row_count_between_stage2b_and_audit_returns_indeterminate)
+Revision 3 P1: Altering `segment_index` while retaining the exact same row count between ... [VESTARA-VERIFY:IMMUTABLE_BASELINE_DRIFT] {"diagnostics": ["Immutable SQLite evidence records do not match authenticated acquisition baseline inside BEGIN IMMEDIATE: live_mismatches=[{'category': 'SQLITE_CUSTODY_MISMATCH', 'subject': 'evidence_segments[2].segment_index', 'detail': 'db=99 != signed_custody=2'}]"], "evidence_id": "EV-R3-SEGIDX"}
+[VESTARA-VERIFY:IMMUTABLE_BASELINE_DRIFT] {"diagnostics": ["Immutable SQLite evidence records do not match authenticated acquisition baseline inside BEGIN IMMEDIATE: live_mismatches=[{'category': 'SQLITE_CUSTODY_MISMATCH', 'subject': 'evidence_segments[2].segment_index', 'detail': 'db=99 != signed_custody=2'}]"], "evidence_id": "EV-R3-SEGIDX"}
+ok
+test_p2_post_write_classification_rejects_altered_segment_index_with_same_row_count (test_e01_acquisition_orchestration.TestRevision3AuditImmutableRevalidationAndSegmentIdentity.test_p2_post_write_classification_rejects_altered_segment_index_with_same_row_count)
+Revision 3 P2: Targeted test for post-write `rows_match_updated` classification. ... [VESTARA-VERIFY:INDETERMINATE_AUDIT_COMMIT] {"diagnostics": ["Audit write transaction exception: OperationalError: simulated ambiguous COMMIT I/O error", "Fresh mode=ro observed partial or unexpected DB state: head=(4, 311a4ed15a27f13cc2988359d9601a8b7715b54c867af79606e41584d56eda44), pre_head=(3, 830cde90c24c718f3519b2446b8a4da88c67e1deff16637dcf8e2951c39fb119), entry_exact=True, max_cp_seq=4, rows_updated=False, rows_pre=False, seg_identity_match=False, seg_post=((1, 'VERIFIED_OK'), (99, 'VERIFIED_OK')), expected_post=((1, 'VERIFIED_OK'), (2, 'VERIFIED_OK')), post_baseline_intact=False"], "evidence_id": "EV-R3-P2IDX", "write_error": "OperationalError: simulated ambiguous COMMIT I/O error"}
+[VESTARA-VERIFY:INDETERMINATE_AUDIT_COMMIT] {"diagnostics": ["Audit write transaction exception: OperationalError: simulated ambiguous COMMIT I/O error", "Fresh mode=ro observed partial or unexpected DB state: head=(4, 1abcf4e23f633e3659598503407bff3cca03faf677617fa8ee6aecaa3c91cfba), pre_head=(3, 9857eb570912ea9110d0489adfdf7e1858f34eb1b23ea9f40442ab9697848732), entry_exact=True, max_cp_seq=4, rows_updated=False, rows_pre=False, seg_identity_match=False, seg_post=((1, 'VERIFIED_OK'), (99, 'VERIFIED_OK')), expected_post=((1, 'VERIFIED_OK'), (2, 'VERIFIED_OK')), post_baseline_intact=True"], "evidence_id": "EV-R3-P2IDX", "write_error": "OperationalError: simulated ambiguous COMMIT I/O error"}
+ok
+test_r4_p1_preexisting_immutable_evidence_items_modification_returns_indeterminate_zero_mutation (test_e01_acquisition_orchestration.TestRevision4PreExistingImmutableCorruptionZeroMutation.test_r4_p1_preexisting_immutable_evidence_items_modification_returns_indeterminate_zero_mutation)
+Revision 4 P1: Pre-existing immutable `evidence_items` corruption (before Stage 2b) ... [VESTARA-VERIFY:IMMUTABLE_BASELINE_CORRUPTED] {"diagnostics": ["IMMUTABLE_BASELINE_CORRUPTED: 1 immutable SQLite mismatch(es) against authenticated EVIDENCE_ACQUIRED* baseline; refusing verification audit write (zero DB/custody mutation, recovery required)", "SQLITE_CUSTODY_MISMATCH evidence_items.label: db='PREEXISTING-CORRUPT-LABEL' != signed_custody='Test E01 Evidence'"], "evidence_id": "EV-R4-PREITEM", "mismatches": [{"category": "SQLITE_CUSTODY_MISMATCH", "detail": "db='PREEXISTING-CORRUPT-LABEL' != signed_custody='Test E01 Evidence'", "subject": "evidence_items.label"}]}
+[VESTARA-VERIFY:IMMUTABLE_BASELINE_DRIFT] {"diagnostics": ["Immutable SQLite evidence records do not match authenticated acquisition baseline inside BEGIN IMMEDIATE: live_mismatches=[{'category': 'SQLITE_CUSTODY_MISMATCH', 'subject': 'evidence_items.label', 'detail': \"db='PREEXISTING-CORRUPT-LABEL' != signed_custody='Test E01 Evidence'\"}]"], "evidence_id": "EV-R4-PREITEM"}
+[VESTARA-VERIFY:IMMUTABLE_BASELINE_DRIFT] {"diagnostics": ["Immutable SQLite evidence records do not match authenticated acquisition baseline inside BEGIN IMMEDIATE: live_mismatches=[{'category': 'SQLITE_CUSTODY_MISMATCH', 'subject': 'evidence_items.label', 'detail': \"db='PREEXISTING-CORRUPT-LABEL' != signed_custody='Test E01 Evidence'\"}]"], "evidence_id": "EV-R4-PREITEM"}
+[VESTARA-VERIFY:IMMUTABLE_BASELINE_CORRUPTED] {"diagnostics": ["IMMUTABLE_BASELINE_CORRUPTED: 1 immutable SQLite mismatch(es) against authenticated EVIDENCE_ACQUIRED* baseline; refusing verification audit write (zero DB/custody mutation, recovery required)", "SQLITE_CUSTODY_MISMATCH evidence_items.acquired_stream_sha256: db='0000000000000000000000000000000000000000000000000000000000000000' != signed_custody='6fc179cfd193754e6109ad043f56d146c7e7d7c3623ffceae318266286f58388'"], "evidence_id": "EV-R4-PREITEM", "mismatches": [{"category": "SQLITE_CUSTODY_MISMATCH", "detail": "db='0000000000000000000000000000000000000000000000000000000000000000' != signed_custody='6fc179cfd193754e6109ad043f56d146c7e7d7c3623ffceae318266286f58388'", "subject": "evidence_items.acquired_stream_sha256"}]}
+[VESTARA-VERIFY:IMMUTABLE_BASELINE_DRIFT] {"diagnostics": ["Immutable SQLite evidence records do not match authenticated acquisition baseline inside BEGIN IMMEDIATE: live_mismatches=[{'category': 'SQLITE_CUSTODY_MISMATCH', 'subject': 'evidence_items.acquired_stream_sha256', 'detail': \"db='0000000000000000000000000000000000000000000000000000000000000000' != signed_custody='6fc179cfd193754e6109ad043f56d146c7e7d7c3623ffceae318266286f58388'\"}]"], "evidence_id": "EV-R4-PREITEM"}
+[VESTARA-VERIFY:IMMUTABLE_BASELINE_DRIFT] {"diagnostics": ["Immutable SQLite evidence records do not match authenticated acquisition baseline inside BEGIN IMMEDIATE: live_mismatches=[{'category': 'SQLITE_CUSTODY_MISMATCH', 'subject': 'evidence_items.acquired_stream_sha256', 'detail': \"db='0000000000000000000000000000000000000000000000000000000000000000' != signed_custody='6fc179cfd193754e6109ad043f56d146c7e7d7c3623ffceae318266286f58388'\"}]"], "evidence_id": "EV-R4-PREITEM"}
+ok
+test_r4_p1_preexisting_immutable_evidence_segments_modification_returns_indeterminate_zero_mutation (test_e01_acquisition_orchestration.TestRevision4PreExistingImmutableCorruptionZeroMutation.test_r4_p1_preexisting_immutable_evidence_segments_modification_returns_indeterminate_zero_mutation)
+Revision 4 P1: Pre-existing immutable `evidence_segments` corruption (before Stage 2b) ... [VESTARA-VERIFY:IMMUTABLE_BASELINE_CORRUPTED] {"diagnostics": ["IMMUTABLE_BASELINE_CORRUPTED: 1 immutable SQLite mismatch(es) against authenticated EVIDENCE_ACQUIRED* baseline; refusing verification audit write (zero DB/custody mutation, recovery required)", "SQLITE_CUSTODY_MISMATCH evidence_segments[2].sha256: db='dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd' != signed_custody='b384408f7057338e57d64d38b0de710724b2387fc97445ae7731d4fcaed7064e'"], "evidence_id": "EV-R4-PRESEG", "mismatches": [{"category": "SQLITE_CUSTODY_MISMATCH", "detail": "db='dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd' != signed_custody='b384408f7057338e57d64d38b0de710724b2387fc97445ae7731d4fcaed7064e'", "subject": "evidence_segments[2].sha256"}]}
+[VESTARA-VERIFY:IMMUTABLE_BASELINE_DRIFT] {"diagnostics": ["Immutable SQLite evidence records do not match authenticated acquisition baseline inside BEGIN IMMEDIATE: live_mismatches=[{'category': 'SQLITE_CUSTODY_MISMATCH', 'subject': 'evidence_segments[2].sha256', 'detail': \"db='dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd' != signed_custody='b384408f7057338e57d64d38b0de710724b2387fc97445ae7731d4fcaed7064e'\"}]"], "evidence_id": "EV-R4-PRESEG"}
+[VESTARA-VERIFY:IMMUTABLE_BASELINE_DRIFT] {"diagnostics": ["Immutable SQLite evidence records do not match authenticated acquisition baseline inside BEGIN IMMEDIATE: live_mismatches=[{'category': 'SQLITE_CUSTODY_MISMATCH', 'subject': 'evidence_segments[2].sha256', 'detail': \"db='dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd' != signed_custody='b384408f7057338e57d64d38b0de710724b2387fc97445ae7731d4fcaed7064e'\"}]"], "evidence_id": "EV-R4-PRESEG"}
+ok
+test_r4_p1_preexisting_segment_index_alteration_returns_indeterminate_zero_mutation (test_e01_acquisition_orchestration.TestRevision4PreExistingImmutableCorruptionZeroMutation.test_r4_p1_preexisting_segment_index_alteration_returns_indeterminate_zero_mutation)
+Revision 4 P1: Pre-existing `segment_index` alteration (before Stage 2b, retaining ... [VESTARA-VERIFY:IMMUTABLE_BASELINE_CORRUPTED] {"diagnostics": ["IMMUTABLE_BASELINE_CORRUPTED: 1 immutable SQLite mismatch(es) against authenticated EVIDENCE_ACQUIRED* baseline; refusing verification audit write (zero DB/custody mutation, recovery required)", "SQLITE_CUSTODY_MISMATCH evidence_segments[2].segment_index: db=99 != signed_custody=2"], "evidence_id": "EV-R4-PREIDX", "mismatches": [{"category": "SQLITE_CUSTODY_MISMATCH", "detail": "db=99 != signed_custody=2", "subject": "evidence_segments[2].segment_index"}]}
+[VESTARA-VERIFY:IMMUTABLE_BASELINE_DRIFT] {"diagnostics": ["Immutable SQLite evidence records do not match authenticated acquisition baseline inside BEGIN IMMEDIATE: live_mismatches=[{'category': 'SQLITE_CUSTODY_MISMATCH', 'subject': 'evidence_segments[2].segment_index', 'detail': 'db=99 != signed_custody=2'}]"], "evidence_id": "EV-R4-PREIDX"}
+[VESTARA-VERIFY:IMMUTABLE_BASELINE_DRIFT] {"diagnostics": ["Immutable SQLite evidence records do not match authenticated acquisition baseline inside BEGIN IMMEDIATE: live_mismatches=[{'category': 'SQLITE_CUSTODY_MISMATCH', 'subject': 'evidence_segments[2].segment_index', 'detail': 'db=99 != signed_custody=2'}]"], "evidence_id": "EV-R4-PREIDX"}
+ok
+test_same_fs_vs_separate_fs_threshold_and_scratch_checks (test_e01_acquisition_orchestration.TestScratchCapacityAccounting.test_same_fs_vs_separate_fs_threshold_and_scratch_checks) ... ok
+test_ambiguous_commit_after_taking_effect_confirms_committed_inside_barrier (test_e01_acquisition_orchestration.TestVerifyStagesAndUnifiedWriterBarrierAuditPersistence.test_ambiguous_commit_after_taking_effect_confirms_committed_inside_barrier) ... ok
+test_barrier_release_failure_overrides_both_rolled_back_and_committed_to_indeterminate (test_e01_acquisition_orchestration.TestVerifyStagesAndUnifiedWriterBarrierAuditPersistence.test_barrier_release_failure_overrides_both_rolled_back_and_committed_to_indeterminate) ... [VESTARA-VERIFY:INDETERMINATE_AUDIT_COMMIT] {"diagnostics": ["Audit write transaction exception: OperationalError: commit failed", "WAL writer-reservation barrier release failed (overriding to INDETERMINATE): OperationalError: barrier release ROLLBACK failed"], "evidence_id": "EV-BREL", "write_error": "OperationalError: commit failed"}
+[VESTARA-VERIFY:INDETERMINATE_AUDIT_COMMIT] {"diagnostics": ["Audit write transaction exception: OperationalError: after commit error", "WAL writer-reservation barrier release failed (overriding to INDETERMINATE): OperationalError: barrier release ROLLBACK failed"], "evidence_id": "EV-BREL", "write_error": "OperationalError: after commit error"}
+ok
+test_competing_external_sqlite_writer_forces_indeterminate_audit_commit (test_e01_acquisition_orchestration.TestVerifyStagesAndUnifiedWriterBarrierAuditPersistence.test_competing_external_sqlite_writer_forces_indeterminate_audit_commit)
+Revision 6 critical test: external SQLite writer ignoring CaseLifecycleLock holds BEGIN IMMEDIATE. ... [VESTARA-VERIFY:INDETERMINATE_AUDIT_COMMIT] {"diagnostics": ["Audit write transaction exception: OperationalError: pre-commit error", "WAL writer-reservation barrier failed (competing writer or DB error): OperationalError: database is locked"], "evidence_id": "EV-RACE"}
+ok
+test_operational_errors_return_exit8_and_leave_db_untouched (test_e01_acquisition_orchestration.TestVerifyStagesAndUnifiedWriterBarrierAuditPersistence.test_operational_errors_return_exit8_and_leave_db_untouched) ... ok
+test_ro_post_error_and_non_wal_journal_mode_fail_closed (test_e01_acquisition_orchestration.TestVerifyStagesAndUnifiedWriterBarrierAuditPersistence.test_ro_post_error_and_non_wal_journal_mode_fail_closed) ... [VESTARA-VERIFY:INDETERMINATE_AUDIT_COMMIT] {"diagnostics": ["Audit write transaction exception: OperationalError: fail", "Fresh mode=ro audit verification failed: DatabaseError: I/O err"], "evidence_id": "EV-ROERR", "write_error": "OperationalError: fail"}
+ok
+test_sqlite_failure_injection_at_every_tx_step_and_ordering_invariant (test_e01_acquisition_orchestration.TestVerifyStagesAndUnifiedWriterBarrierAuditPersistence.test_sqlite_failure_injection_at_every_tx_step_and_ordering_invariant)
+Tests every single transaction failure point using REAL SQLite + barrier_conn + mode=ro. ... ok
+test_stage1_trust_failures_zero_file_access_and_zero_mutation (test_e01_acquisition_orchestration.TestVerifyStagesAndUnifiedWriterBarrierAuditPersistence.test_stage1_trust_failures_zero_file_access_and_zero_mutation) ... [VESTARA-VERIFY:CUSTODY_TRUST_FAILURE] {"diagnostics": ["Stage 1 custody trust verification failed: status=MISSING_OR_INVALID_CHECKPOINT, trusted_signer=False, errors=['Signing key edda601ee964f8a2 is marked REVOKED in trusted key store']"], "evidence_id": "EV-REV"}
+[VESTARA-VERIFY:CUSTODY_TRUST_FAILURE] {"diagnostics": ["Stage 1 custody trust verification failed: status=MODIFIED_CUSTODY_CHAIN, trusted_signer=False, errors=['Tampered entry at seq 1: recomputed hash 4823da61689a0b6f2c56934ca5429087b6879b0bf23f1400b3f9731491b2db58 != stored 258e0e3a1e3611ca440b59952595be0764644c858022b6b8d49f1401473ed452']"], "evidence_id": "EV-BROKEN"}
+[VESTARA-VERIFY:CUSTODY_TRUST_FAILURE] {"diagnostics": ["Stage 1 custody trust verification failed: status=VALID_UNTRUSTED_KEY, trusted_signer=False, errors=[]"], "evidence_id": "EV-UNTRUST"}
+ok
+test_abort_policy_cap_unexpected_eof_and_enodev_fail_closed (test_e01_acquisition_orchestration.TestZeroContinueBinarySubdivision.test_abort_policy_cap_unexpected_eof_and_enodev_fail_closed) ... ok
+test_checkerboard_bad_sectors (test_e01_acquisition_orchestration.TestZeroContinueBinarySubdivision.test_checkerboard_bad_sectors) ... ok
+test_multiple_nested_binary_subdivisions_512_and_4096_sectors (test_e01_acquisition_orchestration.TestZeroContinueBinarySubdivision.test_multiple_nested_binary_subdivisions_512_and_4096_sectors)
+Explicit Revision 6 requirement: multiple nested subdivisions within one window. ... ok
+test_partial_healthy_read_on_unaligned_subsector_boundary_before_eio (test_e01_acquisition_orchestration.TestZeroContinueBinarySubdivision.test_partial_healthy_read_on_unaligned_subsector_boundary_before_eio)
+Explicit Revision 6 requirement: unaligned partial read followed by EIO. ... ok
+test_single_bad_sector_in_1mib_window (test_e01_acquisition_orchestration.TestZeroContinueBinarySubdivision.test_single_bad_sector_in_1mib_window) ... ok
+test_cli_workflow_and_exit_codes (test_evidence_engine.TestCaseCustodyVerifyAndManifest.test_cli_workflow_and_exit_codes) ... ok
+test_custody_chain_detects_sqlite_tampering (test_evidence_engine.TestCaseCustodyVerifyAndManifest.test_custody_chain_detects_sqlite_tampering) ... ok
+test_end_to_end_acquisition_tamper_detection_and_manifest (test_evidence_engine.TestCaseCustodyVerifyAndManifest.test_end_to_end_acquisition_tamper_detection_and_manifest) ... ok
+test_canonical_json_key_ordering (test_evidence_engine.TestCommonHelpers.test_canonical_json_key_ordering) ... ok
+test_hash_file_streaming (test_evidence_engine.TestCommonHelpers.test_hash_file_streaming) ... ok
+test_time_roundtrip (test_evidence_engine.TestCommonHelpers.test_time_roundtrip) ... ok
+test_designate_device_protected_writes_sysfs_and_verifies (test_evidence_engine.TestDeviceProtection.test_designate_device_protected_writes_sysfs_and_verifies) ... ok
+test_discover_devices_mount_plan_and_acquire_builder (test_evidence_engine.TestDeviceProtection.test_discover_devices_mount_plan_and_acquire_builder) ... ok
+test_infer_parent_disk_name_heuristics (test_evidence_engine.TestDeviceProtection.test_infer_parent_disk_name_heuristics) ... ok
+test_kernel_evidence_locked_succeeds (test_evidence_engine.TestDeviceProtection.test_kernel_evidence_locked_succeeds) ... ok
+test_standard_ro_without_kernel_lock_aborts_by_default (test_evidence_engine.TestDeviceProtection.test_standard_ro_without_kernel_lock_aborts_by_default) ... ok
+test_unprotected_device_aborts_acquisition (test_evidence_engine.TestDeviceProtection.test_unprotected_device_aborts_acquisition) ... ok
+test_rfc8032_test_vector_1_empty_message (test_evidence_engine.TestEd25519Rfc8032.test_rfc8032_test_vector_1_empty_message) ... ok
+test_rfc8032_test_vector_2_one_byte (test_evidence_engine.TestEd25519Rfc8032.test_rfc8032_test_vector_2_one_byte) ... ok
+test_f4_cli_input_vs_state_error_separation_and_f5_untouched (test_evidence_engine.TestF4RawAcquisitionValidationTransactionsAndCli.test_f4_cli_input_vs_state_error_separation_and_f5_untouched) ... ok
+test_f4_e01_verify_dispatch_not_blocked_by_raw_evidence_id_grammar (test_evidence_engine.TestF4RawAcquisitionValidationTransactionsAndCli.test_f4_e01_verify_dispatch_not_blocked_by_raw_evidence_id_grammar) ... ok
+test_f4_evidence_id_exact_grammar_and_legacy_verify_exception (test_evidence_engine.TestF4RawAcquisitionValidationTransactionsAndCli.test_f4_evidence_id_exact_grammar_and_legacy_verify_exception) ... ok
+test_f4_transaction_rollback_checkpoint_atomicity_and_no_id_reuse (test_evidence_engine.TestF4RawAcquisitionValidationTransactionsAndCli.test_f4_transaction_rollback_checkpoint_atomicity_and_no_id_reuse) ... ok
+test_clean_zero_error_acquisition_hashes (test_ewf_hashing.TestPass1FourWayHashing.test_clean_zero_error_acquisition_hashes) ... ok
+test_degraded_zero_continue_sets_source_stream_null_and_coalesces_adjacent (test_ewf_hashing.TestPass1FourWayHashing.test_degraded_zero_continue_sets_source_stream_null_and_coalesces_adjacent) ... ok
+test_pass1_rejects_incomplete_overrun_misaligned_and_double_finalize (test_ewf_hashing.TestPass1FourWayHashing.test_pass1_rejects_incomplete_overrun_misaligned_and_double_finalize) ... ok
+test_max_error_ranges_exact_boundary (test_ewf_hashing.TestRangeCapsUint32BoundsAndStrictTypes.test_max_error_ranges_exact_boundary) ... ok
+test_overlap_out_of_order_and_strict_int_rejections (test_ewf_hashing.TestRangeCapsUint32BoundsAndStrictTypes.test_overlap_out_of_order_and_strict_int_rejections) ... ok
+test_uint32_max_ewf1_sector_index_boundary (test_ewf_hashing.TestRangeCapsUint32BoundsAndStrictTypes.test_uint32_max_ewf1_sector_index_boundary) ... ok
+test_v1_all_bad_sectors_edge_case (test_ewf_hashing.TestReadableExtentsV1Hasher.test_v1_all_bad_sectors_edge_case)
+Condition D explicit test: all-bad-sector image has readable_bytes_hashed == 0, ... ok
+test_v1_golden_vector_and_chunk_size_invariance (test_ewf_hashing.TestReadableExtentsV1Hasher.test_v1_golden_vector_and_chunk_size_invariance) ... ok
+test_v1_streams_directly_over_precoalesced_ranges_without_materializing_extents (test_ewf_hashing.TestReadableExtentsV1Hasher.test_v1_streams_directly_over_precoalesced_ranges_without_materializing_extents)
+P2 regression: ReadableExtentsV1Hasher must not materialize a complement _extents tuple. ... ok
+test_v1_truncation_and_overrun_fail_closed (test_ewf_hashing.TestReadableExtentsV1Hasher.test_v1_truncation_and_overrun_fail_closed) ... ok
+test_v1_zero_bad_sectors_single_full_extent (test_ewf_hashing.TestReadableExtentsV1Hasher.test_v1_zero_bad_sectors_single_full_extent) ... ok
+test_libewf_declares_libbfio_helper (test_ewf_shim.TestBuildShimElfGatesUnit.test_libewf_declares_libbfio_helper) ... ok
+test_rejects_forbidden_needed_extra_symbols_and_missing_hardening (test_ewf_shim.TestBuildShimElfGatesUnit.test_rejects_forbidden_needed_extra_symbols_and_missing_hardening) ... ok
+test_valid_elf_outputs_pass_all_gates (test_ewf_shim.TestBuildShimElfGatesUnit.test_valid_elf_outputs_pass_all_gates) ... ok
+test_initial_preload_maps_rejects_pathnames_and_renamed_sonames (test_ewf_shim.TestElf64PtDynamicParserAndSonameIsolationUnit.test_initial_preload_maps_rejects_pathnames_and_renamed_sonames) ... ok
+test_memfd_and_deleted_mappings_never_excluded_regardless_of_perms_and_fail_closed (test_ewf_shim.TestElf64PtDynamicParserAndSonameIsolationUnit.test_memfd_and_deleted_mappings_never_excluded_regardless_of_perms_and_fail_closed)
+Revision 6/7 P1 regression: executable, r--p, rw-p memfd & deleted mappings fail closed. ... ok
+test_post_load_and_runtime_soname_and_libbfio_classification (test_ewf_shim.TestElf64PtDynamicParserAndSonameIsolationUnit.test_post_load_and_runtime_soname_and_libbfio_classification) ... ok
+test_pt_dynamic_fails_closed_on_malformed_headers_offsets_and_missing_dynamic (test_ewf_shim.TestElf64PtDynamicParserAndSonameIsolationUnit.test_pt_dynamic_fails_closed_on_malformed_headers_offsets_and_missing_dynamic) ... ok
+test_pt_dynamic_parses_normal_and_stripped_elf_without_section_headers (test_ewf_shim.TestElf64PtDynamicParserAndSonameIsolationUnit.test_pt_dynamic_parses_normal_and_stripped_elf_without_section_headers) ... ok
+test_pt_dynamic_rejects_vaddr_offset_mismatch_memsz_mismatch_and_overlapping_loads (test_ewf_shim.TestElf64PtDynamicParserAndSonameIsolationUnit.test_pt_dynamic_rejects_vaddr_offset_mismatch_memsz_mismatch_and_overlapping_loads)
+Revision 6 P1 regression: reject PT_DYNAMIC file-offset vs PT_LOAD vaddr disagreement. ... ok
+test_build_gate_produces_0o555_full_relro_nx_7_symbols_and_clean_dt_needed (test_ewf_shim.TestLinuxNativeBuildLoaderAndIsolation.test_build_gate_produces_0o555_full_relro_nx_7_symbols_and_clean_dt_needed) ... ok
+test_intermediate_component_symlink_and_leaf_symlink_rejected (test_ewf_shim.TestLinuxNativeBuildLoaderAndIsolation.test_intermediate_component_symlink_and_leaf_symlink_rejected) ... ok
+test_live_preexisting_libewf_contamination_and_audit_hook_subprocesses (test_ewf_shim.TestLinuxNativeBuildLoaderAndIsolation.test_live_preexisting_libewf_contamination_and_audit_hook_subprocesses) ... ok
+test_memfd_backed_renamed_forbidden_soname_rejected_at_initial_audit_and_runtime (test_ewf_shim.TestLinuxNativeBuildLoaderAndIsolation.test_memfd_backed_renamed_forbidden_soname_rejected_at_initial_audit_and_runtime)
+Revision 6 P1 regression: renamed forbidden SONAME loaded from memfd fails closed. ... ok
+test_production_default_rejects_non_root_and_real_geteuid0_refuses_test_flag (test_ewf_shim.TestLinuxNativeBuildLoaderAndIsolation.test_production_default_rejects_non_root_and_real_geteuid0_refuses_test_flag) ... ok
+test_renamed_forbidden_soname_libraries_blocked_at_initial_audit_and_runtime (test_ewf_shim.TestLinuxNativeBuildLoaderAndIsolation.test_renamed_forbidden_soname_libraries_blocked_at_initial_audit_and_runtime)
+P1 regression: renamed `.so` with forbidden `DT_SONAME` rejected in initial, audit & runtime checks. ... ok
+test_stripped_real_elf64_without_section_headers_parses_soname_and_needed (test_ewf_shim.TestLinuxNativeBuildLoaderAndIsolation.test_stripped_real_elf64_without_section_headers_parses_soname_and_needed)
+P1 regression: real GCC shared object with section headers removed still parses via PT_DYNAMIC. ... ok
+test_toctou_post_open_pathname_swap_and_inode_cache_conflict_subprocess (test_ewf_shim.TestLinuxNativeBuildLoaderAndIsolation.test_toctou_post_open_pathname_swap_and_inode_cache_conflict_subprocess)
+Prove `/proc/self/fd/<so_fd>` binds strictly to the validated inode despite disk swap. ... ok
+test_write_bits_on_parent_dir_and_so_non_elf_and_sha256_mismatch_rejected (test_ewf_shim.TestLinuxNativeBuildLoaderAndIsolation.test_write_bits_on_parent_dir_and_so_non_elf_and_sha256_mismatch_rejected) ... ok
+test_error2_injection_readback_and_v1_readable_extents_digest (test_ewf_shim.TestLinuxNativeE01RoundtripAndHazards.test_error2_injection_readback_and_v1_readable_extents_digest) ... ok
+test_gt99_segment_eaa_rollover_and_ewfverify (test_ewf_shim.TestLinuxNativeE01RoundtripAndHazards.test_gt99_segment_eaa_rollover_and_ewfverify)
+Write >99 segments (102 MiB uncompressed @ 1 MiB segments) to exercise `.E99 -> .EAA`. ... ok
+test_multisegment_roundtrip_and_ewfverify_ewfinfo_crosscheck (test_ewf_shim.TestLinuxNativeE01RoundtripAndHazards.test_multisegment_roundtrip_and_ewfverify_ewfinfo_crosscheck) ... ok
+test_truncated_write_poisoning_abort_and_c_and_python_uint32_overflow_rejection (test_ewf_shim.TestLinuxNativeE01RoundtripAndHazards.test_truncated_write_poisoning_abort_and_c_and_python_uint32_overflow_rejection) ... ok
+test_ws1_t8c_incomplete_segment_set_rejected (test_ewf_shim.TestLinuxNativeE01RoundtripAndHazards.test_ws1_t8c_incomplete_segment_set_rejected)
+Dropping the final segment from a multi-segment E01 MUST fail closed. ... ok
+test_decompose_absolute_posix_path (test_ewf_shim.TestPathTraversalOwnershipBoundsAndPoisoningUnit.test_decompose_absolute_posix_path) ... ok
+test_load_ewf_shim_has_no_injectable_euid_override_parameter (test_ewf_shim.TestPathTraversalOwnershipBoundsAndPoisoningUnit.test_load_ewf_shim_has_no_injectable_euid_override_parameter)
+P1 regression: load_ewf_shim() must not accept any caller-supplied UID callback. ... ok
+test_no_environment_variable_can_enable_unprivileged_owner_mode (test_ewf_shim.TestPathTraversalOwnershipBoundsAndPoisoningUnit.test_no_environment_variable_can_enable_unprivileged_owner_mode) ... ok
+test_partial_native_write_failure_poisons_and_aborts_writer (test_ewf_shim.TestPathTraversalOwnershipBoundsAndPoisoningUnit.test_partial_native_write_failure_poisons_and_aborts_writer)
+P2 regression: any native write error poisons, aborts, and blocks reuse. ... ok
+test_trusted_owner_and_write_bit_policy_matrix (test_ewf_shim.TestPathTraversalOwnershipBoundsAndPoisoningUnit.test_trusted_owner_and_write_bit_policy_matrix) ... ok
+test_writer_config_and_add_acquiry_error_reject_c_abi_wrapping_bounds (test_ewf_shim.TestPathTraversalOwnershipBoundsAndPoisoningUnit.test_writer_config_and_add_acquiry_error_reject_c_abi_wrapping_bounds)
+P1 regression: reject Python ints above UINT32_MAX / UINT64_MAX that would wrap in ctypes. ... ok
+test_f1_01_worker_envelope_strict_class_and_code_validation (test_ewf_verify_sandbox.TestF1WorkerErrorContractAndBadSectorValidation.test_f1_01_worker_envelope_strict_class_and_code_validation) ... ok
+test_f1_02_validate_container_bad_sector_metadata_uint32_coalesced_overflow_and_bools (test_ewf_verify_sandbox.TestF1WorkerErrorContractAndBadSectorValidation.test_f1_02_validate_container_bad_sector_metadata_uint32_coalesced_overflow_and_bools) ... ok
+test_f1_03_shim_rc_mapping_and_callback_exception_preservation (test_ewf_verify_sandbox.TestF1WorkerErrorContractAndBadSectorValidation.test_f1_03_shim_rc_mapping_and_callback_exception_preservation) ... ok
+test_01_launcher_build_and_elf_gates (test_ewf_verify_sandbox.TestNativeLinuxSandbox.test_01_launcher_build_and_elf_gates) ... ok
+test_02_end_to_end_multiseq_error2_eaa106_ws1t8c_and_wx_regression (test_ewf_verify_sandbox.TestNativeLinuxSandbox.test_02_end_to_end_multiseq_error2_eaa106_ws1t8c_and_wx_regression) ... ok
+test_03_production_fail_closed_and_mode1_nonroot_snapshot_protection (test_ewf_verify_sandbox.TestNativeLinuxSandbox.test_03_production_fail_closed_and_mode1_nonroot_snapshot_protection) ... ok
+test_04_worker_descriptors_and_parent_output_caps (test_ewf_verify_sandbox.TestNativeLinuxSandbox.test_04_worker_descriptors_and_parent_output_caps) ... ok
+test_05_live_seccomp_kills_forbidden_syscalls_and_write_writev_fd_filter (test_ewf_verify_sandbox.TestNativeLinuxSandbox.test_05_live_seccomp_kills_forbidden_syscalls_and_write_writev_fd_filter) ... ok
+test_06_adversarial_escape_probes_allowlist_proc_and_rlimits (test_ewf_verify_sandbox.TestNativeLinuxSandbox.test_06_adversarial_escape_probes_allowlist_proc_and_rlimits) ... ok
+test_07_pre_spawn_tamper_and_mid_parse_mutate_then_restore (test_ewf_verify_sandbox.TestNativeLinuxSandbox.test_07_pre_spawn_tamper_and_mid_parse_mutate_then_restore) ... ok
+test_08_worker_crash_timeout_and_zero_orphan_cleanup (test_ewf_verify_sandbox.TestNativeLinuxSandbox.test_08_worker_crash_timeout_and_zero_orphan_cleanup) ... ok
+test_09_adversarial_parent_rename_and_replace_after_snapshot_auth (test_ewf_verify_sandbox.TestNativeLinuxSandbox.test_09_adversarial_parent_rename_and_replace_after_snapshot_auth)
+Revision 2 P1 regression: non-root rename + replacement of `.verify.*` through a ... ok
+test_10_trusted_python_src_tree_enforcement (test_ewf_verify_sandbox.TestNativeLinuxSandbox.test_10_trusted_python_src_tree_enforcement)
+Revision 3 P1 regression: enforce root-owned, non-writable, symlink-free ... ok
+test_11_adversarial_orig_segment_replaced_between_open_and_lstat (test_ewf_verify_sandbox.TestNativeLinuxSandbox.test_11_adversarial_orig_segment_replaced_between_open_and_lstat)
+Revision 3 P1 regression: replacing, symlinking, or unlinking an original ... ok
+test_14_f1_native_stage5a_snapshot_failures_and_stage3_separation (test_ewf_verify_sandbox.TestNativeLinuxSandbox.test_14_f1_native_stage5a_snapshot_failures_and_stage3_separation)
+Native Linux proof: Stage 5a private-snapshot failures are operational; Stage 3 source failures are typed integrity. ... ok
+test_15_f1_native_c_shim_stream_overrun_truncation_and_overflow (test_ewf_verify_sandbox.TestNativeLinuxSandbox.test_15_f1_native_c_shim_stream_overrun_truncation_and_overflow)
+Native C-shim proof compiling production `_ewf_shim.c` directly: ... ok
+test_01_valid_launcher_elf_passes (test_ewf_verify_sandbox.TestSandboxLauncherElfGates.test_01_valid_launcher_elf_passes) ... ok
+test_02_rejects_extra_dt_needed_and_missing_hardening (test_ewf_verify_sandbox.TestSandboxLauncherElfGates.test_02_rejects_extra_dt_needed_and_missing_hardening) ... ok
+test_01_arch_and_x32_guards (test_ewf_verify_sandbox.TestSeccompBpfPolicyAndTsync.test_01_arch_and_x32_guards) ... ok
+test_02_unconditional_allow_and_default_kill (test_ewf_verify_sandbox.TestSeccompBpfPolicyAndTsync.test_02_unconditional_allow_and_default_kill) ... ok
+test_03_openat_mmap_mprotect_ioctl_and_write_writev_filtering (test_ewf_verify_sandbox.TestSeccompBpfPolicyAndTsync.test_03_openat_mmap_mprotect_ioctl_and_write_writev_filtering) ... ok
+test_04_tsync_installer_fails_closed_without_fallback (test_ewf_verify_sandbox.TestSeccompBpfPolicyAndTsync.test_04_tsync_installer_fails_closed_without_fallback) ... ok
+test_01_production_fail_closed_policy_and_zero_env_bypass (test_ewf_verify_sandbox.TestSnapshotOrchestratorContracts.test_01_production_fail_closed_policy_and_zero_env_bypass) ... ok
+test_02_scratch_space_and_response_attestation_validation (test_ewf_verify_sandbox.TestSnapshotOrchestratorContracts.test_02_scratch_space_and_response_attestation_validation) ... ok
+test_01_wx_parser_accepts_rx_and_rejects_any_rwx (test_ewf_verify_sandbox.TestWorkerValidationAndWxGuards.test_01_wx_parser_accepts_rx_and_rejects_any_rwx) ... ok
+test_02_single_thread_check_enforced (test_ewf_verify_sandbox.TestWorkerValidationAndWxGuards.test_02_single_thread_check_enforced) ... ok
+test_03_worker_request_path_and_schema_validation (test_ewf_verify_sandbox.TestWorkerValidationAndWxGuards.test_03_worker_request_path_and_schema_validation) ... ok
+test_01_desktop_package_list_minimal_and_excludes_automount_and_bloat (test_graphical_live_v030.TestV030GraphicalLivePolicies.test_01_desktop_package_list_minimal_and_excludes_automount_and_bloat) ... ok
+test_02_automount_prevention_defense_in_depth_configs (test_graphical_live_v030.TestV030GraphicalLivePolicies.test_02_automount_prevention_defense_in_depth_configs) ... ok
+test_03_lightdm_autologin_least_privilege_and_systemd_ordering (test_graphical_live_v030.TestV030GraphicalLivePolicies.test_03_lightdm_autologin_least_privilege_and_systemd_ordering) ... ok
+test_04_offline_firefox_esr_policy_and_zero_url_tokens (test_graphical_live_v030.TestV030GraphicalLivePolicies.test_04_offline_firefox_esr_policy_and_zero_url_tokens) ... ok
+test_05_session_launcher_readiness_probe_and_failure_handling (test_graphical_live_v030.TestV030GraphicalLivePolicies.test_05_session_launcher_readiness_probe_and_failure_handling) ... ERROR: refusing non-loopback host '0.0.0.0'
+VESTARA_WORKSTATION_NOT_READY http://127.0.0.1:56921/: ConnectionRefusedError: [Errno 111] Connection refused
+ok
+test_06_token_helper_enforces_0700_0600_and_rejects_symlinks (test_graphical_live_v030.TestV030GraphicalLivePolicies.test_06_token_helper_enforces_0700_0600_and_rejects_symlinks) ... ok
+test_collector_architectural_separation_and_path_traversal (test_orchestrator_correlation_reporting.TestOrchestratorCorrelationReporting.test_collector_architectural_separation_and_path_traversal) ... ok
+test_end_to_end_offline_and_live_correlation_report_and_dashboard (test_orchestrator_correlation_reporting.TestOrchestratorCorrelationReporting.test_end_to_end_offline_and_live_correlation_report_and_dashboard) ... ok
+test_01_to_dict_with_no_wal_checkpoint_warning_returns_empty_list (test_phase5_packaging_and_doctor.TestE01AcquisitionResultSerialization.test_01_to_dict_with_no_wal_checkpoint_warning_returns_empty_list) ... ok
+test_02_to_dict_with_populated_wal_checkpoint_warning_returns_single_element_list (test_phase5_packaging_and_doctor.TestE01AcquisitionResultSerialization.test_02_to_dict_with_populated_wal_checkpoint_warning_returns_single_element_list) ... ok
+test_01_overlayfs_lower_layer_pseudo_dev_resolves_to_mount_superblock (test_phase5_packaging_and_doctor.TestOverlayFsProcMapsIdentityResolution.test_01_overlayfs_lower_layer_pseudo_dev_resolves_to_mount_superblock) ... ok
+test_02_different_overlayfs_mount_superblock_does_not_match (test_phase5_packaging_and_doctor.TestOverlayFsProcMapsIdentityResolution.test_02_different_overlayfs_mount_superblock_does_not_match) ... ok
+test_03_same_overlayfs_mount_different_inode_still_mismatches (test_phase5_packaging_and_doctor.TestOverlayFsProcMapsIdentityResolution.test_03_same_overlayfs_mount_different_inode_still_mismatches) ... ok
+test_04_non_overlay_tmpfs_and_block_ext4_never_remap (test_phase5_packaging_and_doctor.TestOverlayFsProcMapsIdentityResolution.test_04_non_overlay_tmpfs_and_block_ext4_never_remap) ... ok
+test_05_statx_vs_fstat_mismatch_and_statx_errors_fail_closed (test_phase5_packaging_and_doctor.TestOverlayFsProcMapsIdentityResolution.test_05_statx_vs_fstat_mismatch_and_statx_errors_fail_closed) ... ok
+test_06_malformed_duplicate_and_invalid_mountinfo_fail_closed (test_phase5_packaging_and_doctor.TestOverlayFsProcMapsIdentityResolution.test_06_malformed_duplicate_and_invalid_mountinfo_fail_closed) ... ok
+test_01_healthy_staged_native_artifacts_and_tools (test_phase5_packaging_and_doctor.TestPhase5DoctorDiagnostics.test_01_healthy_staged_native_artifacts_and_tools) ... ok
+test_02_tampered_single_byte_in_shim_detected (test_phase5_packaging_and_doctor.TestPhase5DoctorDiagnostics.test_02_tampered_single_byte_in_shim_detected) ... ok
+test_03_non_elf_binary_and_missing_launcher_detected (test_phase5_packaging_and_doctor.TestPhase5DoctorDiagnostics.test_03_non_elf_binary_and_missing_launcher_detected) ... ok
+test_04_malformed_manifest_flagged (test_phase5_packaging_and_doctor.TestPhase5DoctorDiagnostics.test_04_malformed_manifest_flagged) ... ok
+test_05_missing_fusermount_and_fusermount3_flagged (test_phase5_packaging_and_doctor.TestPhase5DoctorDiagnostics.test_05_missing_fusermount_and_fusermount3_flagged) ... ok
+test_06_legacy_shadow_paths_reported_without_deletion (test_phase5_packaging_and_doctor.TestPhase5DoctorDiagnostics.test_06_legacy_shadow_paths_reported_without_deletion) ... ok
+test_07_posix_writable_binary_and_python_symlink_rejected (test_phase5_packaging_and_doctor.TestPhase5DoctorDiagnostics.test_07_posix_writable_binary_and_python_symlink_rejected) ... ok
+test_01_version_parity_between_python_and_debian_changelog (test_phase5_packaging_and_doctor.TestPhase5PackagingInvariants.test_01_version_parity_between_python_and_debian_changelog) ... ok
+test_02_debian_control_audited_dependencies_and_exclusions (test_phase5_packaging_and_doctor.TestPhase5PackagingInvariants.test_02_debian_control_audited_dependencies_and_exclusions) ... ok
+test_03_debian_rules_lifecycle_gates_and_tabs (test_phase5_packaging_and_doctor.TestPhase5PackagingInvariants.test_03_debian_rules_lifecycle_gates_and_tabs) ... ok
+test_04_postinst_and_prerm_non_destructive_legacy_policy (test_phase5_packaging_and_doctor.TestPhase5PackagingInvariants.test_04_postinst_and_prerm_non_destructive_legacy_policy) ... ok
+test_05_live_build_forensics_package_list_invariants (test_phase5_packaging_and_doctor.TestPhase5PackagingInvariants.test_05_live_build_forensics_package_list_invariants) ... ok
+test_06_live_build_base_package_list_includes_user_setup (test_phase5_packaging_and_doctor.TestPhase5PackagingInvariants.test_06_live_build_base_package_list_includes_user_setup) ... ok
+test_f3_hotplug_docs_udev_and_doctor_accuracy (test_remediation_f3_f5_f6_f7_f8_f9.TestRemediationF3F5F6F7F8F9.test_f3_hotplug_docs_udev_and_doctor_accuracy) ... ok
+test_f5_untrusted_signer_fails_closed_across_raw_custody_and_manifest (test_remediation_f3_f5_f6_f7_f8_f9.TestRemediationF3F5F6F7F8F9.test_f5_untrusted_signer_fails_closed_across_raw_custody_and_manifest) ... ok
+test_f6_launcher_reapplies_and_verifies_pdeathsig_after_privilege_drop (test_remediation_f3_f5_f6_f7_f8_f9.TestRemediationF3F5F6F7F8F9.test_f6_launcher_reapplies_and_verifies_pdeathsig_after_privilege_drop) ... ok
+test_f7_openssh_server_removed_ssh_masked_and_live_credentials_documented (test_remediation_f3_f5_f6_f7_f8_f9.TestRemediationF3F5F6F7F8F9.test_f7_openssh_server_removed_ssh_masked_and_live_credentials_documented) ... ok
+test_f8_readonly_sqlite_non_mutation_and_peer_verify_without_private_key (test_remediation_f3_f5_f6_f7_f8_f9.TestRemediationF3F5F6F7F8F9.test_f8_readonly_sqlite_non_mutation_and_peer_verify_without_private_key) ... ok
+test_f8_readonly_sqlite_preserves_wal_and_fails_closed_when_wal_unreadable (test_remediation_f3_f5_f6_f7_f8_f9.TestRemediationF3F5F6F7F8F9.test_f8_readonly_sqlite_preserves_wal_and_fails_closed_when_wal_unreadable) ... ok
+test_f8_readonly_verify_never_migrates_writable_legacy_v1_db (test_remediation_f3_f5_f6_f7_f8_f9.TestRemediationF3F5F6F7F8F9.test_f8_readonly_verify_never_migrates_writable_legacy_v1_db) ... ok
+test_f8_readonly_verify_never_migrates_writable_legacy_v2_db (test_remediation_f3_f5_f6_f7_f8_f9.TestRemediationF3F5F6F7F8F9.test_f8_readonly_verify_never_migrates_writable_legacy_v2_db) ... ok
+test_f9_atomic_exclusive_private_key_write_and_failure_injection (test_remediation_f3_f5_f6_f7_f8_f9.TestRemediationF3F5F6F7F8F9.test_f9_atomic_exclusive_private_key_write_and_failure_injection) ... ok
+test_f9_revoke_key_by_hex_and_path_and_doc_fixes (test_remediation_f3_f5_f6_f7_f8_f9.TestRemediationF3F5F6F7F8F9.test_f9_revoke_key_by_hex_and_path_and_doc_fixes) ... ok
+test_hygiene_no_module_level_test_crypto_setdefault_and_prod_backend (test_remediation_f3_f5_f6_f7_f8_f9.TestRemediationF3F5F6F7F8F9.test_hygiene_no_module_level_test_crypto_setdefault_and_prod_backend) ... ok
+test_01_clean_v1_database_migration_and_data_integrity (test_schema_v3_migration.TestSchemaV3Migration.test_01_clean_v1_database_migration_and_data_integrity) ... ok
+test_02_clean_v2_database_migration_fail_stop_inferred_and_verify_files (test_schema_v3_migration.TestSchemaV3Migration.test_02_clean_v2_database_migration_fail_stop_inferred_and_verify_files) ... ok
+test_03_edge_case_1_incomplete_and_failed_legacy_rows_excluded (test_schema_v3_migration.TestSchemaV3Migration.test_03_edge_case_1_incomplete_and_failed_legacy_rows_excluded) ... ok
+test_04_edge_case_2_missing_evidence_file_even_with_valid_trusted_custody (test_schema_v3_migration.TestSchemaV3Migration.test_04_edge_case_2_missing_evidence_file_even_with_valid_trusted_custody) ... ok
+test_05_edge_case_3_incorrect_file_size_detected_via_fstat (test_schema_v3_migration.TestSchemaV3Migration.test_05_edge_case_3_incorrect_file_size_detected_via_fstat) ... ok
+test_06_edge_case_4_sha256_and_blake2b_mismatches (test_schema_v3_migration.TestSchemaV3Migration.test_06_edge_case_4_sha256_and_blake2b_mismatches) ... ok
+test_07_edge_case_5_symlink_and_path_traversal_fail_closed_and_quarantine (test_schema_v3_migration.TestSchemaV3Migration.test_07_edge_case_5_symlink_and_path_traversal_fail_closed_and_quarantine) ... ok
+test_08_edge_case_6_absolute_historical_paths_current_and_relocated (test_schema_v3_migration.TestSchemaV3Migration.test_08_edge_case_6_absolute_historical_paths_current_and_relocated) ... ok
+test_09_edge_case_7_paths_outside_evidence_directory_rejected (test_schema_v3_migration.TestSchemaV3Migration.test_09_edge_case_7_paths_outside_evidence_directory_rejected) ... ok
+test_10_edge_case_8_duplicate_filenames_and_conflicting_ids_rollback (test_schema_v3_migration.TestSchemaV3Migration.test_10_edge_case_8_duplicate_filenames_and_conflicting_ids_rollback) ... ok
+test_11_edge_case_9_interrupted_migration_rollback_and_idempotent_retry (test_schema_v3_migration.TestSchemaV3Migration.test_11_edge_case_9_interrupted_migration_rollback_and_idempotent_retry) ... ok
+test_12_trusted_key_custody_verification_and_non_promotion_of_db_only (test_schema_v3_migration.TestSchemaV3Migration.test_12_trusted_key_custody_verification_and_non_promotion_of_db_only) ... ok
+test_13_posix_descriptor_relative_open_contract_and_eloop_rejection (test_schema_v3_migration.TestSchemaV3Migration.test_13_posix_descriptor_relative_open_contract_and_eloop_rejection) ... ok
+test_14_cli_case_migrate_and_evidence_verify_workflow (test_schema_v3_migration.TestSchemaV3Migration.test_14_cli_case_migrate_and_evidence_verify_workflow) ... ok
+test_15_concurrent_migration_produces_zero_duplicates (test_schema_v3_migration.TestSchemaV3Migration.test_15_concurrent_migration_produces_zero_duplicates) ... ok
+test_16_trusted_chain_missing_evidence_entry_and_post_migration_tamper (test_schema_v3_migration.TestSchemaV3Migration.test_16_trusted_chain_missing_evidence_entry_and_post_migration_tamper) ... ok
+test_17_native_posix_symlinks_fifo_and_fd_cleanup (test_schema_v3_migration.TestSchemaV3Migration.test_17_native_posix_symlinks_fifo_and_fd_cleanup)
+Exercises real Linux kernel dir_fd + O_NOFOLLOW + O_NONBLOCK + /proc/self/fd leak checks. ... ok
+test_18_migration_history_fresh_v3_direct_v1_and_genuine_v2 (test_schema_v3_migration.TestSchemaV3Migration.test_18_migration_history_fresh_v3_direct_v1_and_genuine_v2) ... ok
+test_19_verification_report_and_cli_clarity_custody_vs_db_only (test_schema_v3_migration.TestSchemaV3Migration.test_19_verification_report_and_cli_clarity_custody_vs_db_only) ... ok
+test_20_wal_rollback_usability_and_journal_mode_behavior (test_schema_v3_migration.TestSchemaV3Migration.test_20_wal_rollback_usability_and_journal_mode_behavior) ... ok
+test_21_f1_acquisition_signed_per_evidence_custody_authentication (test_schema_v3_migration.TestSchemaV3Migration.test_21_f1_acquisition_signed_per_evidence_custody_authentication) ... ok
+test_22_f2_verify_migrated_raw_evidence_internal_auditability (test_schema_v3_migration.TestSchemaV3Migration.test_22_f2_verify_migrated_raw_evidence_internal_auditability) ... ok
+test_23_f1_malformed_custody_size_bytes_and_non_object_details (test_schema_v3_migration.TestSchemaV3Migration.test_23_f1_malformed_custody_size_bytes_and_non_object_details) ... ok
+test_cli_version (test_smoke.TestSmoke.test_cli_version) ... ok
+test_cli_without_arguments_prints_help (test_smoke.TestSmoke.test_cli_without_arguments_prints_help) ... ok
+test_version_is_pep440_like (test_smoke.TestSmoke.test_version_is_pep440_like) ... ok
+test_16_linux_live_mountinfo_statx_and_regular_file_diskseq_enotty (test_source_safety.TestLinuxNativeUnprivilegedIntegration.test_16_linux_live_mountinfo_statx_and_regular_file_diskseq_enotty) ... ok
+test_01_r1_block_identity_complete_512_and_4096_sectors (test_source_safety.TestSourceIdentityR1.test_01_r1_block_identity_complete_512_and_4096_sectors) ... ok
+test_02_r1_blkpbszget_unsupported_vs_malformed_and_mandatory_blksszget (test_source_safety.TestSourceIdentityR1.test_02_r1_blkpbszget_unsupported_vs_malformed_and_mandatory_blksszget) ... ok
+test_03_r1_diskseq_fail_closed_default_and_explicit_degraded_opt_in (test_source_safety.TestSourceIdentityR1.test_03_r1_diskseq_fail_closed_default_and_explicit_degraded_opt_in) ... ok
+test_04_r1_adversarial_replacement_downgrade_and_reopened_path_swap (test_source_safety.TestSourceIdentityR1.test_04_r1_adversarial_replacement_downgrade_and_reopened_path_swap) ... ok
+test_05_r2_clean_disk_and_whole_disk_partition_mounts (test_source_safety.TestTopologyMountsSwapsAndCollision.test_05_r2_clean_disk_and_whole_disk_partition_mounts) ... ok
+test_06_r10_dm_source_holder_of_intermediate_slave_mounted (test_source_safety.TestTopologyMountsSwapsAndCollision.test_06_r10_dm_source_holder_of_intermediate_slave_mounted) ... ok
+test_07_r10_holder_with_additional_underlying_slaves_mounted (test_source_safety.TestTopologyMountsSwapsAndCollision.test_07_r10_holder_with_additional_underlying_slaves_mounted) ... ok
+test_08_r13_parent_disk_enqueued_without_expanding_unrelated_siblings (test_source_safety.TestTopologyMountsSwapsAndCollision.test_08_r13_parent_disk_enqueued_without_expanding_unrelated_siblings) ... ok
+test_09_r2_r13_diamond_dag_vs_genuine_cycles_depth_32_and_escaping_symlink (test_source_safety.TestTopologyMountsSwapsAndCollision.test_09_r2_r13_diamond_dag_vs_genuine_cycles_depth_32_and_escaping_symlink) ... ok
+test_10_r3_union_alias_escaped_whitespace_component_boundary_and_corrupt_mountinfo (test_source_safety.TestTopologyMountsSwapsAndCollision.test_10_r3_union_alias_escaped_whitespace_component_boundary_and_corrupt_mountinfo) ... ok
+test_11_r4_swap_partition_and_swapfile_on_partition_and_stacked_holder (test_source_safety.TestTopologyMountsSwapsAndCollision.test_11_r4_swap_partition_and_swapfile_on_partition_and_stacked_holder) ... ok
+test_12_r4_deleted_symlinked_inaccessible_and_unresolvable_swapfiles (test_source_safety.TestTopologyMountsSwapsAndCollision.test_12_r4_deleted_symlinked_inaccessible_and_unresolvable_swapfiles) ... ok
+test_13_r12_r14_bind_mount_overmount_midcheck_change_and_unavailable_mnt_id (test_source_safety.TestTopologyMountsSwapsAndCollision.test_13_r12_r14_bind_mount_overmount_midcheck_change_and_unavailable_mnt_id) ... ok
+test_14_r7_single_device_sibling_partition_and_distinct_disk_collisions (test_source_safety.TestTopologyMountsSwapsAndCollision.test_14_r7_single_device_sibling_partition_and_distinct_disk_collisions) ... ok
+test_15_r15_multidevice_btrfs_overlap_non_overlap_and_incomplete_inconclusive (test_source_safety.TestTopologyMountsSwapsAndCollision.test_15_r15_multidevice_btrfs_overlap_non_overlap_and_incomplete_inconclusive) ... ok
+test_17_r1_diskseq_unsupported_or_unavailable_to_available_transition (test_source_safety.TestTopologyMountsSwapsAndCollision.test_17_r1_diskseq_unsupported_or_unavailable_to_available_transition) ... ok
+test_18_r3_r4_literal_posix_backslash_mountpoint_and_swapfile_overlap (test_source_safety.TestTopologyMountsSwapsAndCollision.test_18_r3_r4_literal_posix_backslash_mountpoint_and_swapfile_overlap) ... ok
+test_19_r2_r10_r13_missing_malformed_and_dangling_relation_directories (test_source_safety.TestTopologyMountsSwapsAndCollision.test_19_r2_r10_r13_missing_malformed_and_dangling_relation_directories) ... ok
+test_20_r15_btrfs_fail_closed_uuid_uniqueness_and_incomplete_known_collision (test_source_safety.TestTopologyMountsSwapsAndCollision.test_20_r15_btrfs_fail_closed_uuid_uniqueness_and_incomplete_known_collision) ... ok
+test_21_r15_external_logdev_rtdev_journal_dev_and_journal_path_ok_and_collision (test_source_safety.TestTopologyMountsSwapsAndCollision.test_21_r15_external_logdev_rtdev_journal_dev_and_journal_path_ok_and_collision) ... ok
+test_f4_native_linux_privileged_loopback_whole_disk_and_partition_symlink_and_mknod (test_v011_security_regressions.TestF4RawAcquisitionSecurityConcurrencyAndRecovery.test_f4_native_linux_privileged_loopback_whole_disk_and_partition_symlink_and_mknod) ... skipped 'Requires native Linux root for losetup/mknod block-device verification'
+test_f4_r1_through_r9_raw_recovery_matrix_and_3x_idempotency (test_v011_security_regressions.TestF4RawAcquisitionSecurityConcurrencyAndRecovery.test_f4_r1_through_r9_raw_recovery_matrix_and_3x_idempotency) ... ok
+test_f4_stable_read_detects_concurrent_modification_in_r6_and_r6b (test_v011_security_regressions.TestF4RawAcquisitionSecurityConcurrencyAndRecovery.test_f4_stable_read_detects_concurrent_modification_in_r6_and_r6b) ... ok
+test_f4a_collision_no_overwrite_non_destructive_quarantine_and_renameat2_fail_closed (test_v011_security_regressions.TestF4RawAcquisitionSecurityConcurrencyAndRecovery.test_f4a_collision_no_overwrite_non_destructive_quarantine_and_renameat2_fail_closed) ... ok
+test_f4b_competing_process_and_independent_fd_lock_serialization (test_v011_security_regressions.TestF4RawAcquisitionSecurityConcurrencyAndRecovery.test_f4b_competing_process_and_independent_fd_lock_serialization) ... ok
+test_f4b_verify_e01_redispatch_releases_raw_lock_without_deadlock (test_v011_security_regressions.TestF4RawAcquisitionSecurityConcurrencyAndRecovery.test_f4b_verify_e01_redispatch_releases_raw_lock_without_deadlock) ... ok
+test_f4c_raw_fail_stop_on_source_eio_never_emits_read_errors_action (test_v011_security_regressions.TestF4RawAcquisitionSecurityConcurrencyAndRecovery.test_f4c_raw_fail_stop_on_source_eio_never_emits_read_errors_action) ... ok
+test_f4c_source_type_whole_disk_and_partition_sysfs_identity_and_revalidation (test_v011_security_regressions.TestF4RawAcquisitionSecurityConcurrencyAndRecovery.test_f4c_source_type_whole_disk_and_partition_sysfs_identity_and_revalidation) ... ok
+test_f3_offline_collector_blocks_symlinks_to_host_and_records_metadata (test_v011_security_regressions.TestV011SecurityRegressions.test_f3_offline_collector_blocks_symlinks_to_host_and_records_metadata) ... ok
+test_f4_private_keys_are_isolated_outside_case_workspace (test_v011_security_regressions.TestV011SecurityRegressions.test_f4_private_keys_are_isolated_outside_case_workspace) ... ok
+test_f5_five_custody_and_manifest_verification_states (test_v011_security_regressions.TestV011SecurityRegressions.test_f5_five_custody_and_manifest_verification_states) ... ok
+test_f6_production_crypto_fails_closed_when_cryptography_missing (test_v011_security_regressions.TestV011SecurityRegressions.test_f6_production_crypto_fails_closed_when_cryptography_missing) ... ok
+test_f7_interrupted_and_disk_full_acquisitions_never_appear_verified (test_v011_security_regressions.TestV011SecurityRegressions.test_f7_interrupted_and_disk_full_acquisitions_never_appear_verified) ... ok
+test_f8_live_ssh_strict_host_key_output_bound_and_timeout (test_v011_security_regressions.TestV011SecurityRegressions.test_f8_live_ssh_strict_host_key_output_bound_and_timeout) ... ok
+test_f9_dashboard_rejects_malicious_host_and_origin_headers (test_v011_security_regressions.TestV011SecurityRegressions.test_f9_dashboard_rejects_malicious_host_and_origin_headers) ... ok
+test_01_loopback_only_bind_enforced (test_workstation_gui.TestWorkstationGuiEndToEndAndSecurity.test_01_loopback_only_bind_enforced) ... ok
+test_02_full_workstation_workflow_and_security_controls (test_workstation_gui.TestWorkstationGuiEndToEndAndSecurity.test_02_full_workstation_workflow_and_security_controls) ... ok
+test_03_strict_json_boolean_validation_rejects_non_booleans (test_workstation_gui.TestWorkstationGuiEndToEndAndSecurity.test_03_strict_json_boolean_validation_rejects_non_booleans) ... ok
+test_04_local_user_authorization_boundary_and_unprivileged_client_denial (test_workstation_gui.TestWorkstationGuiEndToEndAndSecurity.test_04_local_user_authorization_boundary_and_unprivileged_client_denial)
+Prove loopback alone grants zero API access; verify both token auth & peer-UID denial. ... ok
+test_05_privileged_linux_root_server_blocks_real_nobody_uid_65534_client (test_workstation_gui.TestWorkstationGuiEndToEndAndSecurity.test_05_privileged_linux_root_server_blocks_real_nobody_uid_65534_client)
+Real multi-user Linux proof: root-run workstation blocks actual UID 65534 (nobody) process. ... skipped 'Requires native Linux root for real multi-user UID 65534 (nobody) isolation proof'
+test_06_tcp_peer_uid_parser_rejects_stale_non_established_and_ambiguous_sockets (test_workstation_gui.TestWorkstationGuiEndToEndAndSecurity.test_06_tcp_peer_uid_parser_rejects_stale_non_established_and_ambiguous_sockets)
+Prove /proc/net/tcp peer-UID parser requires ESTABLISHED (01), inode correlation, and zero ambiguity. ... ok
+test_07_session_idle_timeout_and_max_lifetime_expiry (test_workstation_gui.TestWorkstationGuiEndToEndAndSecurity.test_07_session_idle_timeout_and_max_lifetime_expiry)
+Prove authenticated sessions expire cleanly on both idle timeout and absolute max lifetime. ... ok
+
+----------------------------------------------------------------------
+Ran 283 tests in 69.343s
+
+OK (skipped=5)
+VESTARA_WORKSTATION_READY http://127.0.0.1:41013/
+VESTARA_WORKSTATION_READY http://127.0.0.1:41013/ (already running)

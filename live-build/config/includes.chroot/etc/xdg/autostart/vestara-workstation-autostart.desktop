@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=VESTARA Workstation Autostart
+Comment=Ensure local VESTARA Workstation backend is ready and open Firefox ESR
+Exec=/usr/bin/vestara-workstation-session --autostart
+OnlyShowIn=XFCE;
+X-GNOME-Autostart-enabled=true
+Terminal=false
+Hidden=false

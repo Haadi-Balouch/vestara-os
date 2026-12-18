@@ -438,6 +438,11 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Attempt to open the local workstation URL in the default browser",
     )
+    dash_p.add_argument(
+        "--no-print-token",
+        action="store_true",
+        help="Do not print the raw session token to stdout (rely solely on the 0600 token file)",
+    )
 
     ws_p = sub.add_parser(
         "workstation",
@@ -463,6 +468,11 @@ def build_parser() -> argparse.ArgumentParser:
         "--open-browser",
         action="store_true",
         help="Attempt to open the local workstation URL in the default browser",
+    )
+    ws_p.add_argument(
+        "--no-print-token",
+        action="store_true",
+        help="Do not print the raw session token to stdout (rely solely on the 0600 token file)",
     )
 
     # ---- vestara doctor -----------------------------------------------------
@@ -890,13 +900,21 @@ def main(argv: list[str] | None = None) -> int:
             bound_port = srv.server_address[1]
             base_url = f"http://127.0.0.1:{bound_port}/"
             mode_note = " [READ-ONLY PEER MODE]" if args.read_only else ""
-            print(f"VESTARA Forensic Workstation listening on {base_url}{mode_note}")
-            print(
-                f"Session authentication token (enter in login prompt or Authorization: Bearer): "
-                f"{srv.vestara_state.auth_token}"
-            )
+            print(f"VESTARA Forensic Workstation listening on {base_url}{mode_note}", flush=True)
+            if not getattr(args, "no_print_token", False):
+                print(
+                    f"Session authentication token (enter in login prompt or Authorization: Bearer): "
+                    f"{srv.vestara_state.auth_token}",
+                    flush=True,
+                )
+            else:
+                print(
+                    "Session authentication token suppressed from stdout (--no-print-token); "
+                    "read from the 0600 token file below or run vestara-workstation-token.",
+                    flush=True,
+                )
             if srv.vestara_state.auth_token_file is not None:
-                print(f"Session token file (0600): {srv.vestara_state.auth_token_file}")
+                print(f"Session token file (0600): {srv.vestara_state.auth_token_file}", flush=True)
             if args.open_browser:
                 import webbrowser
 

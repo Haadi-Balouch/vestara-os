@@ -1015,7 +1015,7 @@ print(json.dumps(out))
             key_store_dir=self.keystore_dir,
             auth_token_dir=self.tmp_dir / "ws-tokens-max",
             session_idle_timeout_seconds=10.0,
-            session_max_lifetime_seconds=0.20,
+            session_max_lifetime_seconds=0.60,
         )
         port_max = srv_max.server_address[1]
         t2 = threading.Thread(target=srv_max.serve_forever, daemon=True)
@@ -1024,10 +1024,10 @@ print(json.dumps(out))
             hdr2 = self._login(port_max, srv_max.vestara_state.auth_token)
             st_a, _, _ = self._request(port_max, "GET", "/api/bootstrap", headers=hdr2)
             self.assertEqual(st_a, 200)
-            time.sleep(0.10)
+            time.sleep(0.12)
             st_b, _, _ = self._request(port_max, "GET", "/api/bootstrap", headers=hdr2)
             self.assertEqual(st_b, 200)
-            time.sleep(0.18)
+            time.sleep(0.55)
             st_c, _, _ = self._request(port_max, "GET", "/api/bootstrap", headers=hdr2)
             self.assertEqual(st_c, 401)
         finally:
@@ -1035,7 +1035,7 @@ print(json.dumps(out))
             srv_max.server_close()
 
         # 3. Non-finite (NaN / +inf / -inf), zero, negative, and boolean timeout values MUST be rejected
-        for bad_timeout in (float("nan"), float("inf"), float("-inf"), 0, -5.0, True, False):
+        for bad_timeout in (float("nan"), float("inf"), float("-inf"), 10**400, -(10**400), 0, -5.0, True, False):
             with self.assertRaises(ValueError, msg=f"idle timeout={bad_timeout!r} must raise ValueError"):
                 create_workstation_server(
                     cases_root=self.cases_root,
@@ -1062,6 +1062,36 @@ print(json.dumps(out))
                 port=0,
                 key_store_dir=self.keystore_dir,
             )
+
+
+        # 5. CLI --no-print-token suppresses raw 64-hex token from stdout while printing the 0600 file path
+        from unittest import mock
+        import io
+        from vestara.cli import main as cli_main
+
+        captured = io.StringIO()
+        real_create = create_workstation_server
+        created_tokens: list[str] = []
+
+        def _fake_create(*args, **kwargs):
+            kwargs.setdefault("auth_token_dir", self.tmp_dir / "cli-quiet-tok")
+            srv = real_create(*args, **kwargs)
+            created_tokens.append(srv.vestara_state.auth_token)
+            srv.serve_forever = lambda: (_ for _ in ()).throw(KeyboardInterrupt())  # type: ignore[method-assign]
+            return srv
+
+        with (
+            mock.patch.object(cli_main, "create_workstation_server", side_effect=_fake_create),
+            mock.patch("sys.stdout", captured),
+        ):
+            rc = cli_main.main(
+                ["workstation", "--cases-root", str(self.cases_root), "--port", "0", "--no-print-token"]
+            )
+        self.assertEqual(rc, 0)
+        self.assertEqual(len(created_tokens), 1)
+        out_text = captured.getvalue()
+        self.assertIn("Session token file (0600):", out_text)
+        self.assertNotIn(created_tokens[0], out_text)
 
 
 if __name__ == "__main__":

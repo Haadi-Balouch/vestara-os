@@ -723,9 +723,10 @@
     <div class="modal-card">
       <h2 id="auth-modal-title">VESTARA Workstation Authentication</h2>
       <p class="hint-text">
-        Loopback binding is not an authentication boundary. Enter the 64-character session token printed
-        in your invoking terminal (or read from the 0600 token file) to establish an authorized session
-        via <code>POST /api/auth/login</code>.
+        Loopback binding is not an authentication boundary. Enter the 64-character session token from
+        the <strong>VESTARA Session Token</strong> desktop helper, your invoking terminal, or the
+        <code>0600</code> token file in <code>$XDG_RUNTIME_DIR/vestara-workstation/</code> to
+        establish an authorized session via <code>POST /api/auth/login</code>.
       </p>
       <form id="form-auth-login" class="form-grid single-col">
         <div class="form-group">

@@ -1,0 +1,199 @@
+#!/usr/bin/python3 -I
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Secure local helper to retrieve the active VESTARA Workstation 0600 session token.
+
+Reads ONLY regular, non-symlink, 0600, current-euid-owned token files inside a
+verified 0700 current-euid-owned runtime directory. Never exposes tokens in URLs,
+command-line arguments, or logs.
+"""
+
+from __future__ import annotations
+
+import argparse
+import os
+from pathlib import Path
+import re
+import shutil
+import stat as stat_mod
+import subprocess
+import sys
+
+
+_TOKEN_FILE_RE = re.compile(r"^workstation-(\d+)-[0-9a-f]{16}\.token$")
+_HEX_TOKEN_RE = re.compile(r"^[0-9a-fA-F]{32,256}$")
+
+
+def _candidate_token_dirs(explicit_dir: str | None = None) -> list[Path]:
+    if explicit_dir:
+        return [Path(explicit_dir)]
+    dirs: list[Path] = []
+    xdg = os.environ.get("XDG_RUNTIME_DIR", "").strip()
+    if xdg:
+        dirs.append(Path(xdg) / "vestara-workstation")
+    euid = os.geteuid()
+    if euid == 0:
+        dirs.append(Path("/run/vestara-workstation"))
+    dirs.append(Path(f"/tmp/vestara-workstation-{euid}"))
+    return dirs
+
+
+def _pid_is_alive(pid: int) -> bool:
+    if pid <= 0:
+        return False
+    return Path(f"/proc/{pid}").is_dir()
+
+
+def read_active_workstation_token(token_dir: Path | None = None) -> tuple[Path, str]:
+    """Locate and securely read the active 0600 workstation session token."""
+    euid = os.geteuid()
+    dir_flags = (
+        os.O_RDONLY
+        | os.O_DIRECTORY
+        | getattr(os, "O_NOFOLLOW", 0)
+        | getattr(os, "O_CLOEXEC", 0)
+    )
+    file_flags = (
+        os.O_RDONLY
+        | getattr(os, "O_NOFOLLOW", 0)
+        | getattr(os, "O_CLOEXEC", 0)
+    )
+
+    last_err = "No active VESTARA workstation token file found."
+    for d in _candidate_token_dirs(str(token_dir) if token_dir is not None else None):
+        if not d.exists():
+            continue
+        try:
+            pre_st = os.lstat(d)
+        except OSError as exc:
+            last_err = str(exc)
+            continue
+        if stat_mod.S_ISLNK(pre_st.st_mode) or not stat_mod.S_ISDIR(pre_st.st_mode):
+            raise PermissionError(f"Refusing non-directory or symlink token dir: {d}")
+
+        dir_fd = os.open(str(d), dir_flags)
+        try:
+            dst = os.fstat(dir_fd)
+            if dst.st_uid != euid:
+                raise PermissionError(f"Token directory {d} owned by uid {dst.st_uid} != euid {euid}")
+            if stat_mod.S_IMODE(dst.st_mode) != 0o700:
+                raise PermissionError(f"Token directory {d} has insecure mode {oct(stat_mod.S_IMODE(dst.st_mode))} != 0o700")
+
+            candidates: list[tuple[int, float, str]] = []
+            for name in os.listdir(dir_fd):
+                m = _TOKEN_FILE_RE.match(name)
+                if not m:
+                    continue
+                pid = int(m.group(1))
+                try:
+                    fst = os.lstat(d / name)
+                except OSError:
+                    continue
+                if stat_mod.S_ISLNK(fst.st_mode) or not stat_mod.S_ISREG(fst.st_mode):
+                    raise PermissionError(f"Refusing symlink/non-regular token file: {d / name}")
+                if fst.st_uid != euid:
+                    raise PermissionError(f"Token file {d / name} owned by uid {fst.st_uid} != euid {euid}")
+                if stat_mod.S_IMODE(fst.st_mode) != 0o600:
+                    raise PermissionError(
+                        f"Token file {d / name} has insecure mode {oct(stat_mod.S_IMODE(fst.st_mode))} != 0o600"
+                    )
+                alive_rank = 1 if _pid_is_alive(pid) else 0
+                candidates.append((alive_rank, fst.st_mtime, name))
+
+            if not candidates:
+                last_err = f"No workstation-*.token files in {d}"
+                continue
+
+            candidates.sort(reverse=True)
+            chosen_name = candidates[0][2]
+            fd = os.open(chosen_name, file_flags, dir_fd=dir_fd)
+            try:
+                fst = os.fstat(fd)
+                if not stat_mod.S_ISREG(fst.st_mode) or fst.st_uid != euid or stat_mod.S_IMODE(fst.st_mode) != 0o600:
+                    raise PermissionError(f"Token file security check failed on {d / chosen_name}")
+                raw = os.read(fd, 512).decode("ascii", errors="strict").strip()
+            finally:
+                os.close(fd)
+
+            if not _HEX_TOKEN_RE.match(raw):
+                raise ValueError(f"Malformed token contents in {d / chosen_name}")
+            return d / chosen_name, raw
+        finally:
+            os.close(dir_fd)
+
+    raise FileNotFoundError(last_err)
+
+
+def copy_to_clipboard(token: str) -> bool:
+    """Copy token to X11 clipboard via stdin pipe (never via process argv)."""
+    xclip = shutil.which("xclip")
+    if not xclip or not os.environ.get("DISPLAY"):
+        return False
+    try:
+        proc = subprocess.run(
+            [xclip, "-selection", "clipboard"],
+            input=token.encode("ascii"),
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=3,
+        )
+        return proc.returncode == 0
+    except Exception:
+        return False
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(
+        prog="vestara-workstation-token",
+        description="Read the active VESTARA Workstation 0600 session token safely.",
+    )
+    parser.add_argument("--token-dir", default=None, help="Explicit 0700 token directory")
+    parser.add_argument("--copy", action="store_true", help="Copy token to X11 clipboard without printing it")
+    parser.add_argument("--print-raw", action="store_true", help="Print only the raw token to stdout")
+    args = parser.parse_args(argv)
+
+    try:
+        token_path, token = read_active_workstation_token(
+            Path(args.token_dir) if args.token_dir else None
+        )
+    except Exception as exc:
+        sys.stderr.write(f"ERROR: {exc}\n")
+        return 1
+
+    if args.print_raw:
+        sys.stdout.write(token + "\n")
+        return 0
+
+    if args.copy:
+        if copy_to_clipboard(token):
+            print(f"Copied VESTARA session token from {token_path} to clipboard.")
+            return 0
+        sys.stderr.write("ERROR: Unable to copy to X11 clipboard (DISPLAY/xclip unavailable).\n")
+        return 1
+
+    copied = copy_to_clipboard(token)
+    print("=======================================================================")
+    print(" VESTARA Forensic Workstation — Active Session Authentication Token")
+    print("=======================================================================")
+    print(f" Token file (0600): {token_path}")
+    print(f" Workstation URL  : http://127.0.0.1:8484/")
+    if copied:
+        print(" Clipboard status : COPIED to X11 clipboard (paste with Ctrl+V)")
+    else:
+        print(" Clipboard status : Not copied (copy the token below manually)")
+    print("")
+    print(f" {token}")
+    print("")
+    print(" Note: Tokens are NEVER placed in browser URLs or system logs.")
+    print("=======================================================================")
+    if sys.stdin.isatty():
+        try:
+            input("Press Enter to clear terminal and close...")
+            sys.stdout.write("\033[2J\033[H")
+            sys.stdout.flush()
+        except EOFError:
+            pass
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

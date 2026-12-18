@@ -1,0 +1,15 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// VESTARA OS v0.3.0 forensic Polkit policy:
+// Defense-in-depth denial of desktop/UDisks2 automatic or unprivileged mounting
+// and encrypted-volume unlocking. Intentional manual mounting via `sudo mount`
+// remains unaffected for the investigator.
+
+polkit.addRule(function(action, subject) {
+    if (
+        action.id.indexOf("org.freedesktop.udisks2.filesystem-mount") === 0 ||
+        action.id.indexOf("org.freedesktop.udisks2.encrypted-unlock") === 0 ||
+        action.id.indexOf("org.freedesktop.udisks2.loop-setup") === 0
+    ) {
+        return polkit.Result.NO;
+    }
+});
