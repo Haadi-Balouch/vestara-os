@@ -1,0 +1,49 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Minimal Xorg + LightDM + XFCE4 + Firefox ESR graphical stack for VESTARA OS v0.3.0.
+# Built with `--apt-recommends false` to strictly exclude udisks2, gvfs-backends,
+# gvfs-fuse, thunar-volman, office suites, media suites, and unnecessary daemons.
+
+# Display server and VM / bare-metal graphics drivers
+xserver-xorg-core
+xserver-xorg-input-libinput
+xserver-xorg-video-fbdev
+xserver-xorg-video-vesa
+xserver-xorg-video-vmware
+xserver-xorg-video-qxl
+xserver-xorg-video-intel
+xserver-xorg-video-amdgpu
+xinit
+x11-xserver-utils
+x11-utils
+xfonts-base
+libgl1-mesa-dri
+libglx-mesa0
+
+# Session bus, systemd user session (XDG_RUNTIME_DIR), Polkit, and LightDM
+dbus-x11
+dbus-user-session
+libpam-systemd
+polkitd
+lightdm
+lightdm-gtk-greeter
+
+# Minimal XFCE4 desktop environment and essential investigator utilities
+xfwm4
+xfce4-session
+xfce4-panel
+xfce4-settings
+xfdesktop4
+xfce4-terminal
+xfce4-notifyd
+thunar
+zenity
+xclip
+desktop-file-utils
+xdg-utils
+fonts-dejavu-core
+fonts-liberation
+adwaita-icon-theme
+tango-icon-theme
+
+# Offline-configured browser for the local-only VESTARA Workstation GUI
+firefox-esr

@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<!-- VESTARA OS v0.3.0: Disable Thunar volume management so removable devices are never silently mounted. -->
+<channel name="thunar" version="1.0">
+  <property name="misc-volume-management" type="bool" value="false"/>
+  <property name="misc-single-click" type="bool" value="false"/>
+</channel>

@@ -1,13 +1,19 @@
 
 ===============================================================================
-  VESTARA OS v0.2.0 -- Digital Forensics & Incident Response Live Environment
+  VESTARA OS v0.3.0 -- Graphical Digital Forensics & Incident Response Live OS
 ===============================================================================
-  * Automounting and automatic swap activation are DISABLED (`noswap`).
+  * Graphical Desktop: LightDM + minimal XFCE4 (user `investigator`, UID 1000)
+    with VESTARA Workstation GUI auto-started on http://127.0.0.1:8484/.
+    Retrieve your 0600 session token via `vestara-workstation-token` (or the
+    desktop shortcut); tokens are NEVER placed in browser URLs or system logs.
+  * Text console fallback: Ctrl+Alt+F2..F6 (login `investigator` / `live`).
+  * Automounting and automatic swap activation are STRICTLY DISABLED (`noswap`,
+    udisks2/gvfs/thunar-volman absent & masked, Polkit + udev + XFCE denied).
   * IMPORTANT: `/` and `/cases` are volatile RAM OverlayFS until you mount a
     persistent investigator filesystem at `/cases` and set `VESTARA_KEY_STORE`.
     `vestara evidence acquire --format e01` refuses volatile destinations by
     default.
-  * Quick start (mount persistent /cases & key store, then run with `sudo -E`):
+  * Quick CLI workflow (mount persistent /cases & key store, run with `sudo -E`):
       export VESTARA_KEY_STORE=/cases/.vestara-keys
       sudo -E vestara doctor
       sudo -E vestara evidence protect /dev/<disk>
@@ -16,9 +22,7 @@
       sudo -E vestara evidence acquire /cases/CASE-001 /dev/<disk> \
           --evidence-id EV-001 --label "<desc>" --format e01
       sudo -E vestara evidence verify /cases/CASE-001 EV-001
-      vestara workstation --cases-root /cases --port 8484
   * Security posture: no listening network daemons (`openssh-server` excluded).
-    Default live console user: `investigator` (password `live`, sudo enabled).
   * Notice: VESTARA's Evidence Device Protection is a software control inside
     the running kernel, NOT a certified hardware write blocker.
 ===============================================================================

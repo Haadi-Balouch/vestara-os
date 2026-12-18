@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=VESTARA Session Token
+Comment=Retrieve and copy the active 0600 VESTARA Workstation session token
+Exec=/usr/bin/vestara-workstation-token
+Icon=dialog-password
+Terminal=true
+Categories=System;Security;Utility;
+StartupNotify=false

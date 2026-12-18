@@ -1,0 +1,25 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+[Unit]
+Description=VESTARA Forensic Workstation Local Backend (127.0.0.1:8484)
+Documentation=file:///usr/share/doc/vestara-tools/limitations.md
+After=default.target
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/vestara workstation --cases-root /cases --port 8484 --no-print-token
+Restart=on-failure
+RestartSec=2
+# Least-privilege hardening (runs as unprivileged desktop user, never root)
+NoNewPrivileges=yes
+RestrictSUIDSGID=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+LockPersonality=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+MemoryDenyWriteExecute=no
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=default.target

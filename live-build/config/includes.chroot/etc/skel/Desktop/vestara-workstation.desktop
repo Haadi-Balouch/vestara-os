@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=VESTARA Forensic Workstation
+Comment=Open the local-only (127.0.0.1:8484) VESTARA DFIR Workstation GUI
+Exec=/usr/bin/vestara-workstation-session
+Icon=security-high
+Terminal=false
+Categories=System;Security;Utility;
+StartupNotify=true

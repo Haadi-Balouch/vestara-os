@@ -43,7 +43,7 @@ class TestPhase5PackagingInvariants(unittest.TestCase):
     """Static verification of authorized Phase 5 Debian packaging and live-build contracts."""
 
     def test_01_version_parity_between_python_and_debian_changelog(self) -> None:
-        self.assertEqual(vestara.__version__, "0.2.0")
+        self.assertEqual(vestara.__version__, "0.3.0")
         changelog = (REPO_ROOT / "packaging" / "debian" / "changelog").read_text(encoding="utf-8")
         first_line = changelog.splitlines()[0]
         match = re.match(r"^vestara-tools \(([^)]+)\) trixie; urgency=\w+$", first_line)

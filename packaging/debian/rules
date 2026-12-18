@@ -239,9 +239,17 @@ override_dh_auto_install:
 	find $(PKG_DIR)/usr/share/vestara/testdata -type d -name __pycache__ -prune -exec rm -rf {} +
 	find $(PKG_DIR)/usr/share/vestara/testdata -type f \( -name '*.pyc' -o -name '*.pyo' \) -delete
 
-	# Install desktop launcher for the local-only VESTARA Forensic Workstation GUI.
+	# Install desktop launchers, session orchestrator, token helper, and systemd user unit.
+	install -D -m 0755 $(CURDIR)/debian/scripts/vestara-workstation-session \
+		$(PKG_DIR)/usr/bin/vestara-workstation-session
+	install -D -m 0755 $(CURDIR)/debian/scripts/vestara-workstation-token \
+		$(PKG_DIR)/usr/bin/vestara-workstation-token
+	install -D -m 0644 $(CURDIR)/debian/systemd/vestara-workstation.service \
+		$(PKG_DIR)/usr/lib/systemd/user/vestara-workstation.service
 	install -D -m 0644 $(CURDIR)/debian/vestara-workstation.desktop \
 		$(PKG_DIR)/usr/share/applications/vestara-workstation.desktop
+	install -D -m 0644 $(CURDIR)/debian/vestara-workstation-token.desktop \
+		$(PKG_DIR)/usr/share/applications/vestara-workstation-token.desktop
 
 	# Install package documentation.
 	install -D -m 0644 $(CURDIR)/docs/limitations.md \
@@ -256,7 +264,9 @@ override_dh_fixperms:
 	chmod 0755 $(PKG_DIR)/usr/lib/vestara \
 		$(PKG_DIR)/usr/lib/vestara/libvestara_ewf_shim.so \
 		$(PKG_DIR)/usr/lib/vestara/vestara_ewf_sandbox_launcher \
-		$(PKG_DIR)/usr/bin/vestara
+		$(PKG_DIR)/usr/bin/vestara \
+		$(PKG_DIR)/usr/bin/vestara-workstation-session \
+		$(PKG_DIR)/usr/bin/vestara-workstation-token
 	find $(PKG_DIR)/usr/share/vestara/python -type d -exec chmod 0755 {} +
 	find $(PKG_DIR)/usr/share/vestara/python -type f -exec chmod 0644 {} +
 	chmod 0644 $(PKG_DIR)/usr/lib/python3/dist-packages/vestara.pth

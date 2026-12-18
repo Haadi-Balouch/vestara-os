@@ -2,12 +2,12 @@
 
 **A Customized, Recompiled Debian 13 ("trixie") Live Linux Distribution for Digital Forensics and Incident Response (DFIR)**
 
-![Version](https://img.shields.io/badge/version-0.2.0-blue)
+![Version](https://img.shields.io/badge/version-0.3.0-blue)
 ![Base OS](https://img.shields.io/badge/base-Debian%2013%20(trixie)%20amd64-A81D33)
 ![Kernel](https://img.shields.io/badge/kernel-6.12.117--vestara-007ec6)
 ![License](https://img.shields.io/badge/license-GPL--2.0%20%2F%20GPL--3.0-orange)
 
-**VESTARA OS** is a purpose-built live forensic operating system built on Debian 13 ("trixie") amd64. It combines a **custom-patched Linux 6.12 LTS kernel** (`6.12.117-vestara`) that enforces irreversible block-layer read-only protection on designated evidence disks with an integrated **cryptographically verifiable DFIR engine** packaged as `vestara-tools` (`0.2.0-1`), featuring EnCase **E01 forensic acquisition**, **Mode 1 namespace/seccomp-isolated E01 verification**, crash-durable **commit & recovery**, **hash-linked Ed25519 custody journals**, **mode-separated investigation playbooks**, **MITRE ATT&CK correlation**, and **offline-verifiable reporting**.
+**VESTARA OS** is a purpose-built **graphical live forensic operating system** built on Debian 13 ("trixie") amd64. It combines a **custom-patched Linux 6.12 LTS kernel** (`6.12.117-vestara`) that enforces irreversible block-layer read-only protection on designated evidence disks, a **minimal automount-hardened XFCE4 + LightDM + Firefox ESR Live Workstation** that automatically launches the local-only **VESTARA Forensic Workstation GUI** (`127.0.0.1:8484`), and an integrated **cryptographically verifiable DFIR engine** packaged as `vestara-tools` (`0.3.0-1`), featuring EnCase **E01 forensic acquisition**, **Mode 1 namespace/seccomp-isolated E01 verification**, crash-durable **commit & recovery**, **hash-linked Ed25519 custody journals**, **mode-separated investigation playbooks**, **MITRE ATT&CK correlation**, and **offline-verifiable reporting**.
 
 ---
 
@@ -19,7 +19,7 @@
 | **2. Production E01 Acquisition & Hardened Native Runtime (`v0.2.0`)** | 13-step E01 acquisition pipeline (`--format e01`) with 4-gate source safety (`BLKGETDISKSEQ`, holder/swap/collision checks), calibrated 6-term `ext4` capacity planning, hardened C11 `libewf` shim (`/usr/lib/vestara/libvestara_ewf_shim.so`, mode `0555`, Full RELRO, NX), Pass-1 four-way hashing (`SHA-256`, `BLAKE2b`, `MD5`, `SHA-1`), and `VESTARA-READABLE-EXTENTS-V1` bad-sector accounting. | [`vestara/src/vestara/evidence/`](vestara/src/vestara/evidence/), [`docs/e01-operations-guide.md`](docs/e01-operations-guide.md) |
 | **3. Mode 1 Isolated E01 Verification (`Mechanism B`)** | Verifies E01 containers inside a privileged-launched, unprivileged (`65534:65534`) jail using 5 Linux namespaces (`CLONE_NEWNS\|NEWPID\|NEWNET\|NEWIPC\|NEWUTS`), `open_tree(OPEN_TREE_CLONE)` + `move_mount()` + `pivot_root`, zero capabilities, `PR_SET_NO_NEW_PRIVS=1`, strict W^X (`r-xp`), and fail-closed `seccomp-bpf` `TSYNC`, backed by Stage 0–5 custody/SQLite baseline validation and WAL writer-reservation audit persistence. | [`vestara/src/vestara/evidence/ewf_verify_snapshot.py`](vestara/src/vestara/evidence/ewf_verify_snapshot.py), [`e01_verify.py`](vestara/src/vestara/evidence/e01_verify.py) |
 | **4. Crash-Durable Commit, Recovery & Schema v3 Migration** | Single-transaction Barrier 5 SQLite commits paired with permanent `COMMIT_INTENT.json` manifests, 16-row idempotent recovery (`vestara case recover`), and single-transaction Schema v1/v2 -> v3 migration (`vestara case migrate`). | [`vestara/src/vestara/evidence/commit_recovery.py`](vestara/src/vestara/evidence/commit_recovery.py), [`case/migration.py`](vestara/src/vestara/case/migration.py) |
-| **5. Offline Debian Packaging (`vestara-tools`) & Compiler-Free Live ISO** | Packages the isolated private Python tree (`/usr/share/vestara/python/vestara/`), `/usr/bin/vestara` (`-I`), and post-strip verified native ELF binaries (`/usr/lib/vestara/*`) into `vestara-tools_0.2.0-1_amd64.deb`, installed into a clean hybrid BIOS/UEFI Live ISO (`noswap`, `module.sig_enforce=1`, `lockdown=integrity`, zero C compilers/`libewf-dev` in ISO). | [`packaging/`](packaging/), [`live-build/`](live-build/) |
+| **5. Offline Debian Packaging (`vestara-tools`) & Compiler-Free Graphical Live ISO (`v0.3.0`)** | Packages the isolated private Python tree (`/usr/share/vestara/python/vestara/`), `/usr/bin/vestara` (`-I`), `vestara-workstation-session`, `vestara-workstation-token`, `vestara-workstation.service`, and post-strip verified native ELF binaries (`/usr/lib/vestara/*`) into `vestara-tools_0.3.0-1_amd64.deb`, installed into a clean hybrid BIOS/UEFI Graphical Live ISO (minimal XFCE4 + LightDM + offline Firefox ESR, 7-layer automount prevention, `noswap`, `module.sig_enforce=1`, `lockdown=integrity`, zero C compilers/`libewf-dev`/`openssh-server`/`udisks2`/`gvfs`/`thunar-volman`). | [`packaging/`](packaging/), [`live-build/`](live-build/), [`docs/graphical-live-workstation.md`](docs/graphical-live-workstation.md) |
 | **6. Hash-Linked Custody Journal & Ed25519 Signatures** | SHA-256 hash-linked SQLite journal with **RFC 8032 Ed25519** signed checkpoints, isolated `0700` private key store, 5-state trust verification (`TrustedKeyStore`), and offline-verifiable JSON manifests. | [`vestara/src/vestara/evidence/custody.py`](vestara/src/vestara/evidence/custody.py), [`manifest.py`](vestara/src/vestara/evidence/manifest.py) |
 | **7. Forensic Workstation GUI, Playbooks, Correlation & Diagnostics** | Full local-only (`127.0.0.1`) dark **VESTARA Forensic Workstation GUI** (`vestara workstation` / `vestara dashboard`, zero external dependencies, CSRF + DNS-rebinding hardened, optional `--read-only` peer mode) wired to real backend APIs for acquisition, verification, chain of custody, key trust, offline playbooks ([ADR 0005](docs/adr/0005-live-and-offline-collection-are-separate.md)), MITRE ATT&CK correlation (`VESTARA-RULE-001`..`008`), signed HTML/JSON reporting, and `vestara doctor`. | [`vestara/src/vestara/dashboard/`](vestara/src/vestara/dashboard/), [`vestara/src/vestara/orchestrator/`](vestara/src/vestara/orchestrator/), [`diagnostics/doctor.py`](vestara/src/vestara/diagnostics/doctor.py) |
 
@@ -39,17 +39,26 @@ $env:PYTHONPATH = "vestara/src"
 python -m unittest discover -s vestara/tests/unit -p "test_*.py" -v
 ```
 
-### 2. Build `vestara-tools` `.deb` & VESTARA OS v0.2.0 Live ISO (Debian 13 Build VM)
+### 2. Build `vestara-tools` `.deb` & VESTARA OS v0.3.0 Graphical Live ISO (Debian 13 Build VM)
 
-See [`docs/build-environment.md`](docs/build-environment.md) and [`docs/e01-operations-guide.md`](docs/e01-operations-guide.md):
+See [`docs/build-environment.md`](docs/build-environment.md), [`docs/graphical-live-workstation.md`](docs/graphical-live-workstation.md), and [`docs/e01-operations-guide.md`](docs/e01-operations-guide.md):
 
 ```bash
 bash tools/vm-bootstrap.sh  # Install Debian 13 build & test dependencies
-make deb                    # Build & Stage-4-verify out/vestara-tools_0.2.0-1_amd64.deb
+make deb                    # Build & Stage-4-verify out/vestara-tools_0.3.0-1_amd64.deb
 sudo make kernel-test       # Run 28/28 kernel Evidence Device Protection checks (build VM)
-make iso                    # Clean lb clean --purge build of out/vestara-os-0.2.0-custom-amd64.iso
-make proof                  # Collect text-only proof bundle into proof/v0.2.0/ (after ISO tests)
+make iso                    # Clean lb clean --purge build of out/vestara-os-0.3.0-custom-amd64.iso
+make proof                  # Collect text-only proof bundle into proof/v0.3.0/ (after ISO tests)
 ```
+
+### 2b. Booting the Graphical Live Workstation (`v0.3.0`)
+
+1. Boot `vestara-os-0.3.0-custom-amd64.iso` in VirtualBox/QEMU (`>= 2 GB` RAM, `>= 32 MB` VRAM recommended, `vmsvga`/`qxl`/`fbdev`) or bare metal and select **Live system (amd64)**.
+2. LightDM automatically logs the unprivileged user `investigator` (`UID 1000`) into the minimal XFCE4 desktop; `vestara-workstation.service` starts on `127.0.0.1:8484` (`--no-print-token`), and `vestara-workstation-session` verifies backend readiness before launching offline-hardened **Firefox ESR** to `http://127.0.0.1:8484/`.
+3. Open **VESTARA Session Token** on the desktop (or run `vestara-workstation-token`) to copy your `0600` session token and authenticate via `POST /api/auth/login`. Tokens are never placed in browser URLs or logs.
+4. Close and reopen the GUI anytime using the **VESTARA Forensic Workstation** desktop shortcut or `vestara-workstation-session`. Text consoles remain available via `Ctrl+Alt+F2`..`F6` (`investigator` / `live`).
+5. **Automount prevention:** `udisks2`, `gvfs`, and `thunar-volman` are absent and masked, reinforced by Polkit, udev, and XFCE policies. Removable evidence disks are never auto-mounted; mount investigator storage (`/cases`) and lock suspect disks (`sudo vestara evidence protect /dev/<disk>`) explicitly.
+6. **Live-session privilege qualification:** Although XFCE4, Firefox ESR, and `vestara-workstation.service` run as unprivileged `investigator` (`UID 1000`) rather than `root`, Debian Live grants `investigator` `NOPASSWD: ALL` `sudo` privileges; consequently, running the desktop/GUI unprivileged reduces accidental exposure but does **not** isolate a compromised `investigator` desktop session from `root` privileges.
 
 ### 3. E01 Acquisition, Verification & Analysis Workflow (Booted ISO / Installed Debian 13)
 

@@ -4,6 +4,20 @@ All notable changes to **VESTARA OS** are documented in this file.
 
 ---
 
+## [0.3.0] — Unreleased Draft (Graphical Live Workstation Release)
+
+- **Graphical Live Stack:** Minimal Xorg + LightDM + XFCE4 + offline-hardened Firefox ESR (`live-build/config/package-lists/vestara-desktop.list.chroot`, `--apt-recommends false`).
+- **Deterministic Workstation GUI Autostart:**
+  - Added least-privilege systemd user unit `/usr/lib/systemd/user/vestara-workstation.service` running `/usr/bin/vestara workstation --cases-root /cases --port 8484 --no-print-token` as unprivileged `investigator` (`UID 1000`).
+  - Added `/usr/bin/vestara-workstation-session` (readiness probe against `GET /api/auth/status`, graphical/terminal startup diagnostics on failure, plain-URL Firefox ESR launch with zero tokens in URL/argv/logs) and `/etc/xdg/autostart/vestara-workstation-autostart.desktop`.
+  - Added `/usr/bin/vestara-workstation-token` (strict `0700`/`0600`/non-symlink token reader + X11 clipboard helper via `xclip`) and `/etc/skel/Desktop/` shortcuts (`VESTARA Forensic Workstation`, `VESTARA Session Token`, `Forensic Terminal`).
+- **7-Layer Automount Prevention:** Excluded `udisks2`, `gvfs*`, `thunar-volman`, `usbmount`, and `autofs` from the ISO; masked `udisks2.service` and user `gvfs-*` units; added Polkit hard-deny (`49-vestara-no-automount.rules`), extended udev block guard (`UDISKS_PRESENTATION_HIDE="1"`), disabled XFCE/Thunar/xfdesktop automount & removable icons, and enforced chroot verification in **Gate 8** (`live-build/scripts/build-iso.sh`).
+- **Workstation CLI & API Polish:** Added `--no-print-token` to `vestara workstation`/`dashboard` so systemd journald never captures raw session tokens; handled huge-integer `OverflowError` consistently as `ValueError` in timeout validation (`server.py`).
+- **Documentation & Tests:** Added [`docs/graphical-live-workstation.md`](docs/graphical-live-workstation.md), updated [`README.md`](README.md) and [`live-build/README.md`](live-build/README.md), and added `vestara/tests/unit/test_graphical_live_v030.py`.
+- **Preserved Baseline:** Custom `6.12.117-vestara` F2 kernel (`kernel/`), F1–F9 security controls, dual-layer local-user workstation auth, and `v0.2.0` release tag/artifacts remain untouched.
+
+---
+
 ## [0.2.0] — 2026-11-29 (E01 Acquisition, Mode 1 Isolated Verification & Debian Packaging Release)
 
 - **Debian Package (`vestara-tools_0.2.0-1_amd64.deb`):** SHA-256 `43487c6fd82a095d59805db9a583a2d5f1874bbf7b15491ea0cf6eefc982b0d5` (offline reproducible build across consecutive clean builds, Stages 1–4 ELF & archive gates)
